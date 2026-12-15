@@ -13,3 +13,9 @@ quest/[Bb]uilds/
 quest/[Ll]ogs/
 quest/[Uu]ser[Ss]ettings/
 *.apk
+quest/*.csproj
+quest/*.sln
+quest/*.slnx
+quest/.vsconfig
+quest/.vs/
+quest/.utmp/
