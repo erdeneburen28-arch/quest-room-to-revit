@@ -76,12 +76,16 @@ namespace RoomToRevit
             {
                 try
                 {
-                    var line = Line.CreateBound(Xyz(w.Start, levelZ), Xyz(w.End, levelZ));
+                    // Revit puts a wall's exterior side on the LEFT of its drawing direction.
+                    // Draw each wall so that left points away from the room (no Flip needed,
+                    // which would fail before Revit has generated the wall's geometry).
+                    V2 a = w.Start, b = w.End;
+                    V2 dir = (b - a).Normalized();
+                    V2 left = new V2(-dir.Y, dir.X);
+                    if (left.Dot(w.Inward) > 0) { var t = a; a = b; b = t; }
+                    var line = Line.CreateBound(Xyz(a, levelZ), Xyz(b, levelZ));
                     double height = Ft(Math.Max(w.Height, plan.CeilingHeight > 0.5 ? plan.CeilingHeight : 0.5));
                     var wall = Wall.Create(doc, line, wallTypeId, level.Id, height, Ft(w.BaseZ), false, false);
-                    // Revit's "exterior" side should face away from the room.
-                    var inward = new XYZ(w.Inward.X, w.Inward.Y, 0);
-                    if (wall.Orientation.DotProduct(inward) > 0) wall.Flip();
                     Mark(wall);
                     walls[w.Id] = wall;
                     wallLines[w.Id] = w;
