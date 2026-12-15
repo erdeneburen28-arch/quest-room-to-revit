@@ -1,0 +1,62 @@
+// Room data received from the Quest. Mirrors quest/Assets/RoomToRevit/RoomData.cs.
+// Values are metres, in Revit axes (z up, measured from the scanned floor). See docs/room-format.md.
+using System.IO;
+using System.Text.Json;
+
+namespace RoomToRevit
+{
+    public class Pt2 { public double x; public double y; }
+    public class Pt3 { public double x; public double y; public double z; }
+
+    public class WallData
+    {
+        public string id;
+        public Pt2 start;
+        public Pt2 end;
+        public Pt2 normal;
+        public double baseZ;
+        public double height;
+    }
+
+    public class OpeningData
+    {
+        public string id;
+        public string kind;
+        public string wallId;
+        public Pt3 center;
+        public double width;
+        public double height;
+    }
+
+    public class RoomData
+    {
+        public string format;
+        public string units;
+        public string capturedAt;
+        public string device;
+        public double ceilingHeight;
+        public Pt2[] floorOutline;
+        public WallData[] walls;
+        public OpeningData[] openings;
+
+        private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
+        {
+            IncludeFields = true,
+            PropertyNameCaseInsensitive = true,
+        };
+
+        public static RoomData Parse(string json)
+        {
+            var room = JsonSerializer.Deserialize<RoomData>(json, Options);
+            if (room == null) throw new InvalidDataException("Empty room file.");
+            if (room.format == null || !room.format.StartsWith("room2revit/"))
+                throw new InvalidDataException("This is not a room scan file.");
+            room.floorOutline ??= new Pt2[0];
+            room.walls ??= new WallData[0];
+            room.openings ??= new OpeningData[0];
+            return room;
+        }
+
+        public static RoomData Load(string path) => Parse(File.ReadAllText(path));
+    }
+}

@@ -1,0 +1,15 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+
+# Unity (if a full Unity project is added under quest/)
+quest/[Ll]ibrary/
+quest/[Tt]emp/
+quest/[Oo]bj/
+quest/[Bb]uild/
+quest/[Bb]uilds/
+quest/[Ll]ogs/
+quest/[Uu]ser[Ss]ettings/
+*.apk

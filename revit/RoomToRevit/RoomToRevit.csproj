@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>RoomToRevit</AssemblyName>
+    <RootNamespace>RoomToRevit</RootNamespace>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Revit 2027 API, used only to compile. Revit itself provides these at runtime. -->
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2027.4.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2027.4.0" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="RoomToRevit.addin" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- After a build on Windows, install the add-in for Revit 2027 automatically. -->
+  <Target Name="InstallForRevit" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <AddinDir>$(AppData)\Autodesk\Revit\Addins\2027</AddinDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <AddinFiles Include="$(OutDir)*.dll" />
+    </ItemGroup>
+    <MakeDir Directories="$(AddinDir)\RoomToRevit" />
+    <Copy SourceFiles="@(AddinFiles)" DestinationFolder="$(AddinDir)\RoomToRevit" />
+    <Copy SourceFiles="RoomToRevit.addin" DestinationFolder="$(AddinDir)" />
+  </Target>
+
+</Project>

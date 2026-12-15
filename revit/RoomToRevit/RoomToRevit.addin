@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Room to Revit</Name>
+    <Assembly>RoomToRevit\RoomToRevit.dll</Assembly>
+    <AddInId>5B0E6C2A-7F1D-4E7B-9C3A-2D8E1F4A6B90</AddInId>
+    <FullClassName>RoomToRevit.App</FullClassName>
+    <VendorId>ROOM2REVIT</VendorId>
+    <VendorDescription>Quest 3S room scan to Revit</VendorDescription>
+  </AddIn>
+</RevitAddIns>

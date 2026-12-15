@@ -1,0 +1,61 @@
+// Room data sent from the Quest to the Revit add-in.
+// All values are in METRES, already in Revit's axes:
+//   x = east, y = north (Unity's z), z = up (Unity's y), measured from the scanned floor.
+// The matching C# classes live in revit/RoomToRevit/RoomData.cs. Keep the two in sync.
+// Format description: docs/room-format.md
+using System;
+
+namespace RoomToRevit
+{
+    [Serializable]
+    public class Pt2
+    {
+        public float x;
+        public float y;
+        public Pt2(float x, float y) { this.x = x; this.y = y; }
+    }
+
+    [Serializable]
+    public class Pt3
+    {
+        public float x;
+        public float y;
+        public float z;
+        public Pt3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+    }
+
+    [Serializable]
+    public class WallData
+    {
+        public string id;
+        public Pt2 start;      // interior face, bottom-left as seen from inside the room
+        public Pt2 end;        // interior face, bottom-right
+        public Pt2 normal;     // horizontal unit vector pointing INTO the room
+        public float baseZ;
+        public float height;
+    }
+
+    [Serializable]
+    public class OpeningData
+    {
+        public string id;
+        public string kind;    // "door" or "window"
+        public string wallId;  // host wall, empty if unknown
+        public Pt3 center;
+        public float width;
+        public float height;
+    }
+
+    [Serializable]
+    public class RoomData
+    {
+        public string format = "room2revit/1";
+        public string units = "meters";
+        public string capturedAt;
+        public string device;
+        public float ceilingHeight;
+        public Pt2[] floorOutline;
+        public WallData[] walls;
+        public OpeningData[] openings;
+    }
+}

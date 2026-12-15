@@ -1,0 +1,20 @@
+{
+  "format": "room2revit/1",
+  "units": "meters",
+  "capturedAt": "2026-12-15T00:00:00Z",
+  "device": "sample (made by hand, 4.00 m x 3.00 m room)",
+  "ceilingHeight": 2.6,
+  "floorOutline": [
+    {"x": 0.0, "y": 0.0}, {"x": 4.0, "y": 0.0}, {"x": 4.0, "y": 3.0}, {"x": 0.0, "y": 3.0}
+  ],
+  "walls": [
+    {"id": "W1", "start": {"x": 0.03, "y": 0.0},  "end": {"x": 3.98, "y": 0.0},  "normal": {"x": 0, "y": 1},  "baseZ": 0, "height": 2.6},
+    {"id": "W2", "start": {"x": 4.0,  "y": 0.02}, "end": {"x": 4.0,  "y": 2.97}, "normal": {"x": -1, "y": 0}, "baseZ": 0, "height": 2.6},
+    {"id": "W3", "start": {"x": 3.96, "y": 3.0},  "end": {"x": 0.04, "y": 3.0},  "normal": {"x": 0, "y": -1}, "baseZ": 0, "height": 2.6},
+    {"id": "W4", "start": {"x": 0.0,  "y": 2.98}, "end": {"x": 0.0,  "y": 0.05}, "normal": {"x": 1, "y": 0},  "baseZ": 0, "height": 2.6}
+  ],
+  "openings": [
+    {"id": "D1", "kind": "door",   "wallId": "W1", "center": {"x": 1.0, "y": 0.0, "z": 1.05}, "width": 0.9, "height": 2.1},
+    {"id": "N2", "kind": "window", "wallId": "W3", "center": {"x": 2.0, "y": 3.0, "z": 1.5},  "width": 1.2, "height": 1.2}
+  ]
+}
