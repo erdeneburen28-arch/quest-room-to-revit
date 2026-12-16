@@ -214,6 +214,8 @@ namespace RoomToRevit.EditorTools
             cfg.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Required;
             cfg.sceneSupport = OVRProjectConfig.FeatureSupport.Required;
             cfg.anchorSupport = OVRProjectConfig.AnchorSupport.Enabled;
+            // Adds horizonos.permission.HEADSET_CAMERA to the Android manifest (needs passthrough support).
+            cfg.isPassthroughCameraAccessEnabled = true;
             cfg.handTrackingSupport = OVRProjectConfig.HandTrackingSupport.ControllersOnly;
             OVRProjectConfig.CommitProjectConfig(cfg);
             Log("Meta config: passthrough required, scene required (USE_SCENE permission), anchors enabled.");
@@ -259,8 +261,9 @@ namespace RoomToRevit.EditorTools
             pca.CameraPosition = Meta.XR.PassthroughCameraAccess.CameraPositionType.Left;
             pca.RequestedResolution = new Vector2Int(1280, 960);
             sender.AddComponent<RoomToRevit.ScanCapture>();
-            // OVRManager option "Enabled Passthrough Camera Access" (name differs between SDK versions)
-            SetMember(mgr, "isPassthroughCameraAccessEnabled", true);
+            // ScanCapture asks for the headset camera permission itself, so OVRManager must not
+            // also ask at startup. (The manifest entry is set in ConfigureProjectConfig.)
+            SetMember(mgr, "requestPassthroughCameraAccessPermissionOnStartup", false);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };

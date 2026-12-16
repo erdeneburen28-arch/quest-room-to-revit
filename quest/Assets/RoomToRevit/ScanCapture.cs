@@ -108,7 +108,7 @@ namespace RoomToRevit
         private void Capture()
         {
             if (!HasCameraPermission()) { Status = "Scanning needs camera permission. Allow it, then press X."; return; }
-            if (_raycaster == null || !_raycaster.IsSupported) { Status = "Depth not available on this headset."; return; }
+            if (_raycaster == null || !EnvironmentRaycastManager.IsSupported) { Status = "Depth not available on this headset."; return; }
             if (_camera == null || !_camera.IsPlaying) { Status = "Starting the camera..."; return; }
             if (!_camera.IsUpdatedThisFrame) return;
             if (_count >= maxCells) { Status = "Scan is full. Send it (A) or clear it (left stick click)."; return; }
