@@ -6,6 +6,10 @@
 // holding: stick up/down = push away / pull closer, stick left/right = smaller / bigger.
 // To resize: drag the corner handle (bottom right) with the trigger.
 // Left controller Menu button (≡) brings it in front of you, or hides it.
+// The "Fixed in room" / "Follows me" button (top right) switches how it stays:
+//   Fixed in room - it stays where you put it.
+//   Follows me    - it keeps the same height and distance from you as you walk, but does not
+//                   turn with your head: turn around and it stays on its side.
 //
 // Two modes (tabs at the top):
 //   Revit model - walls, doors, windows, furniture; edit them with the controller (ModelEditor)
@@ -29,6 +33,7 @@ namespace RoomToRevit
 
         const float PanelW = 0.46f, PanelH = 0.60f;
         const string ScaleKey = "r2r_menu_scale";
+        const string FollowKey = "r2r_menu_follow";
         const float MinScale = 0.5f, MaxScale = 2.5f;
 
         private RoomScanSender _sender;
@@ -53,6 +58,9 @@ namespace RoomToRevit
         private float _dragDist;
         private Vector3 _dragGrabLocal;   // grabbed point, in the panel's own coordinates
         private float _resizeStartScale, _resizeStartDist;
+        private bool _follow;
+        private Vector3 _followOffset;   // from your head to the menu, in room directions
+        private HudButton _pinBtn;
 
         private static Material _mat;
         private static Texture2D _rounded;
@@ -71,6 +79,7 @@ namespace RoomToRevit
             _layers = FindFirstObjectByType<LayerView>();
             _editor = FindFirstObjectByType<ModelEditor>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
+            _follow = PlayerPrefs.GetInt(FollowKey, 0) == 1;
             BuildPanel();
             _panel.localScale = Vector3.one * _scale;
             BuildLaser();
@@ -91,6 +100,7 @@ namespace RoomToRevit
 
             float top = PanelH / 2 - 0.04f;
             Text(_panel, "Room to Revit", new Vector3(-PanelW / 2 + 0.025f, top, -0.001f), 0.0016f * 1.3f, TextColor, TextAnchor.UpperLeft, FontStyle.Bold);
+            _pinBtn = Button(_panel, "Fixed in room", PanelW / 2 - 0.025f - 0.055f, top - 0.012f, 0.11f, 0.03f, ToggleFollow);
             _status = Text(_panel, "", new Vector3(-PanelW / 2 + 0.025f, top - 0.035f, -0.001f), 0.0011f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
 
             // Mode tabs
@@ -292,6 +302,32 @@ namespace RoomToRevit
             _panel.position = cam.transform.position + fwd * 0.6f + Vector3.down * 0.12f;
             FaceHead(cam.transform.position);
             _panel.gameObject.SetActive(true);
+            RememberFollowOffset();
+        }
+
+        private void ToggleFollow()
+        {
+            _follow = !_follow;
+            PlayerPrefs.SetInt(FollowKey, _follow ? 1 : 0);
+            PlayerPrefs.Save();
+            RememberFollowOffset();
+        }
+
+        private void RememberFollowOffset()
+        {
+            var cam = Camera.main;
+            if (cam != null && _panel != null) _followOffset = _panel.position - cam.transform.position;
+        }
+
+        private void LateUpdate()
+        {
+            if (!_follow || _dragging || _resizing || _panel == null || !_panel.gameObject.activeSelf) return;
+            var cam = Camera.main;
+            if (cam == null) return;
+            // Same height and distance from you, same room direction: it does not swing round with your head.
+            Vector3 target = cam.transform.position + _followOffset;
+            _panel.position = Vector3.Lerp(_panel.position, target, 1f - Mathf.Exp(-8f * Time.deltaTime));
+            FaceHead(cam.transform.position);
         }
 
         /// <summary>Turns the menu to face you, staying upright.</summary>
@@ -332,6 +368,11 @@ namespace RoomToRevit
                 string s = _sender != null ? _sender.StatusText : "";
                 if (RoomModel.Mode == ScanMode.PointCloud && _scan != null && _scan.Status != "") s += "\n" + _scan.Status;
                 _status.text = Wrap(s, 70);
+            }
+            if (_pinBtn != null)
+            {
+                _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
+                _pinBtn.SetOn(_follow);
             }
             if (_scanBtn != null && _scan != null)
             {
@@ -423,6 +464,7 @@ namespace RoomToRevit
                     return;
                 }
                 _dragging = _resizing = false;
+                RememberFollowOffset();
                 PlayerPrefs.SetFloat(ScaleKey, _scale);
                 PlayerPrefs.Save();
             }
