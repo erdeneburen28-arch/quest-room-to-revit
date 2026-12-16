@@ -39,11 +39,31 @@ namespace RoomToRevit
         private Thread _udpThread;
         private bool _sceneLoaded;
         private ScanCapture _scan;
+        private RoomModel _model;
 
         public string StatusText => _statusText;
         public void SetStatus(string s) => _statusText = s;
         public void SendToRevit() => SendRoom(true);
         public void SaveOnHeadset() => SendRoom(false);
+
+        public void ReloadRoom()
+        {
+            _statusText = "Reloading the room...";
+            MRUK.Instance.LoadSceneFromDevice();
+        }
+
+        /// <summary>Opens Meta's room setup to scan walls, doors, windows and furniture, then reloads.</summary>
+        public async void ScanRoom()
+        {
+            _statusText = "Room setup: follow the headset's steps, then come back here.";
+            try
+            {
+                bool ok = await OVRScene.RequestSpaceSetup();
+                _statusText = ok ? "Room setup done. Loading the room..." : "Room setup was cancelled.";
+            }
+            catch (Exception e) { _statusText = "Could not open room setup: " + e.Message; }
+            MRUK.Instance.LoadSceneFromDevice();
+        }
 
         private void Start()
         {
@@ -74,11 +94,7 @@ namespace RoomToRevit
         {
             if (OVRInput.GetDown(OVRInput.Button.One)) SendRoom(true);
             if (OVRInput.GetDown(OVRInput.Button.Two)) SendRoom(false);
-            if (OVRInput.GetDown(OVRInput.Button.Four))
-            {
-                _statusText = "Reloading the room...";
-                MRUK.Instance.LoadSceneFromDevice();
-            }
+            if (OVRInput.GetDown(OVRInput.Button.Four)) ReloadRoom();
 
             string pc = TargetPc();
             string pcLine = string.IsNullOrEmpty(pc)
@@ -96,32 +112,35 @@ namespace RoomToRevit
         private void SendRoom(bool toPc)
         {
             if (_sending) return;
-            var room = _sceneLoaded ? MRUK.Instance.GetCurrentRoom() : null;
-            if (room == null)
-            {
-                _statusText = "No room yet. Run Space Setup, then press Y.";
-                return;
-            }
+            var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
+            bool cloud = RoomModel.Mode == ScanMode.PointCloud;
+            var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
 
-            RoomData data;
-            try { data = BuildRoomData(room); }
-            catch (Exception e)
+            // Revit model mode: walls, doors, windows, furniture (with your edits), no dots.
+            // Point cloud mode: only the dots and photos; Revit leaves the model alone.
+            RoomData data = model != null ? model.CopyForSending() : null;
+            float floorY = model != null && model.Data != null ? model.FloorY : 0f; // without a room, the tracking floor
+            if (data == null)
             {
-                _statusText = "Could not read the room:\n" + e.Message;
-                return;
+                if (!cloud) { _statusText = "No room yet. Press Scan room in the menu (or run Space Setup), then Reload room."; return; }
+                data = new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
             }
+            data.capturedAt = DateTime.UtcNow.ToString("o");
+            data.device = SystemInfo.deviceModel;
+            data.mode = cloud ? "pointcloud" : "model";
 
-            // Walk-around scan points, if any, go after the JSON line as binary data.
-            var scan = FindFirstObjectByType<ScanCapture>();
             byte[] payload;
             using (var ms = new MemoryStream())
             {
-                float floorY = room.FloorAnchor != null ? room.FloorAnchor.transform.position.y : 0f;
                 var points = new MemoryStream();
-                data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
-                // Camera photos for the texture go after the points.
                 var photos = new MemoryStream();
-                data.keyframes = scan != null && data.scanPoints > 0 ? scan.WritePhotos(photos, floorY) : 0;
+                if (cloud)
+                {
+                    data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
+                    if (data.scanPoints == 0) { _statusText = "No dots yet. Press Start scan and look around first."; return; }
+                    // Camera photos for the texture go after the points.
+                    data.keyframes = scan.WritePhotos(photos, floorY);
+                }
                 string line = JsonUtility.ToJson(data, false) + "\n";
                 byte[] head = Encoding.UTF8.GetBytes(line);
                 ms.Write(head, 0, head.Length);
@@ -150,10 +169,11 @@ namespace RoomToRevit
             }
 
             _sending = true;
-            _statusText = data.scanPoints > 0
-                ? $"Sending room + {data.scanPoints:N0} scan points + {data.keyframes} photos to Revit..."
-                : "Sending to Revit...";
-            int walls = data.walls.Length, openings = data.openings.Length, pts = data.scanPoints;
+            _statusText = cloud
+                ? $"Sending {data.scanPoints:N0} dots + {data.keyframes} photos to Revit..."
+                : "Sending the Revit model...";
+            int walls = data.walls.Length, openings = data.openings.Length, furniture = data.furniture?.Length ?? 0;
+            int pts = data.scanPoints, photosSent = data.keyframes;
             Task.Run(() =>
             {
                 try
@@ -169,7 +189,8 @@ namespace RoomToRevit
                     using var reader = new StreamReader(stream, Encoding.UTF8);
                     string reply = reader.ReadLine() ?? "";
                     _statusText = reply.StartsWith("OK")
-                        ? $"Sent {walls} walls, {openings} openings, {pts:N0} points.\nRevit is building the model."
+                        ? (cloud ? $"Sent {pts:N0} dots + {photosSent} photos.\nRevit is building the point cloud and mesh."
+                                 : $"Sent {walls} walls, {openings} doors/windows, {furniture} furniture.\nRevit is building the model.")
                         : "Revit replied: " + reply;
                 }
                 catch (Exception e)
@@ -178,87 +199,6 @@ namespace RoomToRevit
                 }
                 finally { _sending = false; }
             });
-        }
-
-        // Unity: x right, y up, z forward (left-handed).
-        // Revit: x, y horizontal, z up (right-handed). Swapping y and z converts one to the other.
-        private static Pt3 ToRevit(Vector3 v, float floorY) => new Pt3(v.x, v.z, v.y - floorY);
-        private static Pt2 ToRevit2(Vector3 v) => new Pt2(v.x, v.z);
-
-        private static RoomData BuildRoomData(MRUKRoom room)
-        {
-            var floor = room.FloorAnchor;
-            float floorY = floor != null ? floor.transform.position.y : 0f;
-
-            var data = new RoomData
-            {
-                capturedAt = DateTime.UtcNow.ToString("o"),
-                device = SystemInfo.deviceModel,
-                ceilingHeight = room.CeilingAnchor != null ? room.CeilingAnchor.transform.position.y - floorY : 0f,
-            };
-
-            // Floor outline
-            var outline = new List<Pt2>();
-            if (floor != null && floor.PlaneBoundary2D != null)
-                foreach (var p in floor.PlaneBoundary2D)
-                    outline.Add(ToRevit2(floor.transform.TransformPoint(new Vector3(p.x, p.y, 0f))));
-            data.floorOutline = outline.ToArray();
-
-            // Walls
-            var walls = new List<WallData>();
-            var wallIds = new Dictionary<MRUKAnchor, string>();
-            foreach (var w in room.WallAnchors)
-            {
-                if (w == null || !w.PlaneRect.HasValue) continue;
-                Rect r = w.PlaneRect.Value;
-                Transform t = w.transform;
-                Vector3 bl = t.TransformPoint(new Vector3(r.xMin, r.yMin, 0f));
-                Vector3 br = t.TransformPoint(new Vector3(r.xMax, r.yMin, 0f));
-                Vector3 tl = t.TransformPoint(new Vector3(r.xMin, r.yMax, 0f));
-                Vector3 n = t.forward; n.y = 0f; n.Normalize();
-
-                string id = "W" + (walls.Count + 1);
-                wallIds[w] = id;
-                walls.Add(new WallData
-                {
-                    id = id,
-                    start = ToRevit2(bl),
-                    end = ToRevit2(br),
-                    normal = ToRevit2(n),
-                    baseZ = bl.y - floorY,
-                    height = tl.y - bl.y,
-                });
-            }
-            data.walls = walls.ToArray();
-
-            // Doors and windows
-            var openings = new List<OpeningData>();
-            foreach (var a in room.Anchors)
-            {
-                if (a == null || !a.PlaneRect.HasValue) continue;
-                bool isDoor = (a.Label & MRUKAnchor.SceneLabels.DOOR_FRAME) != 0;
-                bool isWindow = (a.Label & MRUKAnchor.SceneLabels.WINDOW_FRAME) != 0;
-                if (!isDoor && !isWindow) continue;
-
-                Rect r = a.PlaneRect.Value;
-                Vector3 c = a.transform.TransformPoint(new Vector3(r.center.x, r.center.y, 0f));
-
-                string wallId = "";
-                if (room.TryGetAnchorParent(a, out var parent) && parent != null && wallIds.TryGetValue(parent, out var pid))
-                    wallId = pid;
-
-                openings.Add(new OpeningData
-                {
-                    id = (isDoor ? "D" : "N") + (openings.Count + 1),
-                    kind = isDoor ? "door" : "window",
-                    wallId = wallId,
-                    center = ToRevit(c, floorY),
-                    width = r.width,
-                    height = r.height,
-                });
-            }
-            data.openings = openings.ToArray();
-            return data;
         }
 
         private static string SaveCopy(byte[] payload, bool hasScan)

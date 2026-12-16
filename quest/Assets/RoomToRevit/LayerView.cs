@@ -1,5 +1,5 @@
 // The three layers you can switch on and off in the headset, drawn over your real room:
-//   Revit model  - walls (blue), doors (orange) and windows (cyan) from the room scan
+//   Revit model  - walls, doors, windows and furniture (drawn and edited by ModelEditor)
 //   Mesh         - surface built on the headset from the walk-around scan, wearing the camera photos
 //   Point cloud  - the coloured dots of the walk-around scan
 // Also writes the export files (OBJ mesh, PLY points, raw scan) to the headset storage.
@@ -21,13 +21,8 @@ namespace RoomToRevit
         [Tooltip("Mesh detail on the headset, in metres. Smaller = finer but slower.")]
         public float meshVoxel = 0.03f;
 
-        static readonly Color WallColor = new Color(0.35f, 0.65f, 1f, 0.35f);
-        static readonly Color DoorColor = new Color(1f, 0.6f, 0.15f, 0.6f);
-        static readonly Color WindowColor = new Color(0.3f, 0.95f, 0.95f, 0.5f);
-        static readonly Color FloorColor = new Color(0.6f, 0.6f, 0.65f, 0.25f);
-
         private bool _model, _mesh, _cloud = true;
-        private Transform _modelRoot;
+        private ModelEditor _editor;
         private GameObject _meshGo;
         private int _meshBuiltFromCount = -1;
         private volatile bool _meshBusy;
@@ -41,7 +36,15 @@ namespace RoomToRevit
         {
             _scan = FindFirstObjectByType<ScanCapture>();
             _sender = FindFirstObjectByType<RoomScanSender>();
-            MRUK.Instance.RegisterSceneLoadedCallback(() => { if (_model) BuildModel(); });
+            _editor = FindFirstObjectByType<ModelEditor>();
+            _editor?.SetVisible(_model);
+        }
+
+        public void SetModel(bool on)
+        {
+            _model = on;
+            if (_editor == null) _editor = FindFirstObjectByType<ModelEditor>();
+            _editor?.SetVisible(on);
         }
 
         public void Toggle(Layer l)
@@ -49,9 +52,7 @@ namespace RoomToRevit
             switch (l)
             {
                 case Layer.Model:
-                    _model = !_model;
-                    if (_model) BuildModel();
-                    if (_modelRoot != null) _modelRoot.gameObject.SetActive(_model);
+                    SetModel(!_model);
                     break;
                 case Layer.Mesh:
                     _mesh = !_mesh;
@@ -70,47 +71,6 @@ namespace RoomToRevit
             // While the mesh layer is on, refresh it now and then as the scan grows.
             if (_mesh && !_meshBusy && _scan != null && _scan.CellCount > _meshBuiltFromCount * 1.15f + 2000)
                 RebuildMeshIfNeeded();
-        }
-
-        // ---------- Revit model layer ----------
-
-        private void BuildModel()
-        {
-            if (_modelRoot != null) Destroy(_modelRoot.gameObject);
-            _modelRoot = new GameObject("Layer: Revit model").transform;
-            var room = MRUK.Instance != null ? MRUK.Instance.GetCurrentRoom() : null;
-            if (room == null) return;
-
-            foreach (var w in room.WallAnchors)
-            {
-                if (w == null || !w.PlaneRect.HasValue) continue;
-                var r = w.PlaneRect.Value;
-                // A 10 cm thick wall sitting behind the scanned interior face.
-                Box(w.transform, r, 0.10f, -0.05f, WallColor);
-            }
-            foreach (var a in room.Anchors)
-            {
-                if (a == null || !a.PlaneRect.HasValue) continue;
-                bool door = (a.Label & MRUKAnchor.SceneLabels.DOOR_FRAME) != 0;
-                bool window = (a.Label & MRUKAnchor.SceneLabels.WINDOW_FRAME) != 0;
-                if (door) Box(a.transform, a.PlaneRect.Value, 0.12f, -0.05f, DoorColor);
-                else if (window) Box(a.transform, a.PlaneRect.Value, 0.12f, -0.05f, WindowColor);
-            }
-            if (room.FloorAnchor != null && room.FloorAnchor.PlaneRect.HasValue)
-                Box(room.FloorAnchor.transform, room.FloorAnchor.PlaneRect.Value, 0.01f, 0f, FloorColor);
-            _modelRoot.gameObject.SetActive(_model);
-        }
-
-        private void Box(Transform anchor, Rect r, float thickness, float offset, Color c)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            Destroy(go.GetComponent<Collider>());
-            go.transform.SetParent(_modelRoot, true);
-            go.transform.position = anchor.TransformPoint(new Vector3(r.center.x, r.center.y, offset));
-            go.transform.rotation = anchor.rotation;
-            go.transform.localScale = new Vector3(r.width, r.height, thickness);
-            var mat = new Material(HudMenu.Mat()) { color = c };
-            go.GetComponent<Renderer>().material = mat;
         }
 
         // ---------- Mesh layer ----------

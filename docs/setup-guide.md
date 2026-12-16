@@ -62,17 +62,27 @@ If step 4 fails, copy the red error text and send it.
 2. In Revit, open a project and click **Live Link**. If Windows asks about the firewall,
    allow Revit on **Private networks**.
 3. On the headset, open **RoomToRevitQuest**. The text in front of you should show your PC's name.
-4. A dark floating menu appears in front of you. Point at it with the controller and pull the
-   **trigger** to press a button. The **≡ menu button** on the left controller brings the menu
-   back in front of you (or hides it). Buttons: Start/Pause scan, Clear scan, Reload room,
-   **Send to Revit**, Save on headset, Export files, and three layer switches:
-   **Revit model** (blue walls, orange doors, cyan windows), **Mesh**, **Point cloud**.
-   Press **Send to Revit** (or **A**). The room appears in Revit.
-   - **B** saves a copy on the headset only. **Y** reloads the room after a new Space Setup.
-   - **X** starts or pauses the walk-around scan. Look slowly at every wall, the floor, the
-     ceiling and furniture, from about 1 to 3 m away. Coloured dots show what is captured.
-     Clicking the **left thumbstick** clears the scan. Then press **A** to send everything.
-   - The first time you press X the headset asks for camera access: allow it.
+4. A dark floating menu follows your head. Point at it with the controller and pull the
+   **trigger** to press a button. To move it, point at the small bar on top, hold the trigger
+   and drag; it stays at that spot in your view. The **≡ menu button** on the left controller
+   hides or shows it.
+   At the top, pick a mode:
+   - **Revit model**: walls, doors, windows and furniture from the headset's room setup.
+     **Scan room** opens Meta's room setup (mark walls, doors, windows, desks, tables...).
+     Fix the model with the controller: **trigger** on an element selects it, **hold grip**
+     to grab and move it (twist your wrist to turn furniture; stick up/down pushes it away or
+     pulls it closer), the **stick** resizes the selected element. The EDIT buttons change
+     its type (door/window, desk/table/chair...), make it lower or taller, turn it 90°, or
+     delete it. **Undo all edits** goes back to the room setup.
+     **Send to Revit** sends only the model: walls, doors, windows, furniture.
+   - **Point cloud**: **Start scan**, then look slowly at every wall, the floor, the ceiling
+     and furniture, from about 1 to 3 m away. Coloured dots show what is captured, and sharp
+     camera photos are kept for the texture. **Send to Revit** sends only the dots and photos:
+     Revit adds the point cloud and mesh and saves a photo-textured OBJ, without touching
+     the model.
+   - The first scan asks for camera access: allow it.
+   - Buttons still work: **A** send, **B** save on headset, **X** start/pause scan,
+     **Y** reload the room.
    - If the PC is never found, type the PC address shown in Revit into **Pc Address** on the
      `Room To Revit` object in Unity, and build again.
 5. Measure 2 or 3 walls with a tape, corner to corner, plus the ceiling height. In Revit

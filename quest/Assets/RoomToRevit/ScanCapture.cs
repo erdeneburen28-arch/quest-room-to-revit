@@ -59,10 +59,22 @@ namespace RoomToRevit
 
         public void ToggleScanning()
         {
+            if (!IsScanning && RoomModel.Mode != ScanMode.PointCloud)
+            {
+                Status = "Switch to Point cloud mode in the menu to scan dots.";
+                return;
+            }
             IsScanning = !IsScanning;
             if (IsScanning) RequestCameraPermission();
             else Status = $"Paused: {_count:N0} points. X or menu = resume.";
         }
+        public void Pause()
+        {
+            if (!IsScanning) return;
+            IsScanning = false;
+            Status = $"Paused: {_count:N0} points, {PhotoCount} photos.";
+        }
+
         public int CellCount => _count;
         public string Status { get; private set; } = "";
 
@@ -116,7 +128,7 @@ namespace RoomToRevit
         {
             if (OVRInput.GetDown(OVRInput.Button.Three)) // X
                 ToggleScanning();
-            if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick)) // left stick click
+            if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick) && RoomModel.Mode == ScanMode.PointCloud) // left stick click
                 Clear();
 
             if (IsScanning) Capture();

@@ -28,8 +28,23 @@ namespace RoomToRevit
         public double height;
     }
 
+    /// <summary>A piece of furniture: a box standing on the floor.</summary>
+    public class FurnitureData
+    {
+        public string id;
+        public string kind;     // desk, table, chair, sofa, storage, bed, screen, lamp, plant, other
+        public Pt3 center;      // centre of the bottom face
+        public double width;    // along the angle direction
+        public double depth;
+        public double height;
+        public double angle;    // degrees, direction of the width side, counter-clockwise from +x
+    }
+
     public class RoomData
     {
+        /// <summary>"model" = build walls, doors, windows, furniture; "pointcloud" = only the scan layers.
+        /// Empty (older headset app) = build everything that came.</summary>
+        public string mode;
         public string format;
         public string units;
         public string capturedAt;
@@ -38,6 +53,7 @@ namespace RoomToRevit
         public Pt2[] floorOutline;
         public WallData[] walls;
         public OpeningData[] openings;
+        public FurnitureData[] furniture;
         public int scanPoints;
         /// <summary>Number of camera photos sent after the scan points (for the photo texture).</summary>
         public int keyframes;
@@ -65,8 +81,11 @@ namespace RoomToRevit
             room.floorOutline ??= new Pt2[0];
             room.walls ??= new WallData[0];
             room.openings ??= new OpeningData[0];
+            room.furniture ??= new FurnitureData[0];
             return room;
         }
+
+        public bool IsPointCloudOnly => mode == "pointcloud";
 
         public static RoomData Load(string path) => Parse(File.ReadAllText(path));
     }

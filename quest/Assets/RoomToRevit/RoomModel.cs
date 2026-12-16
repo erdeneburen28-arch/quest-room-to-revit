@@ -1,0 +1,255 @@
+// The editable Revit model of the room: walls, doors, windows and furniture.
+// It is read from the headset's room setup (Meta MR Utility Kit) and then changed by your
+// edits in the headset (ModelEditor). "Send to Revit" in Revit model mode sends this.
+//
+// Also holds which scan mode is active:
+//   Revit model - walls, doors, windows, furniture (from the room setup, plus your edits)
+//   Point cloud - the coloured dots and camera photos of the walk-around scan
+using System;
+using System.Collections.Generic;
+using Meta.XR.MRUtilityKit;
+using UnityEngine;
+
+namespace RoomToRevit
+{
+    public enum ScanMode { Model, PointCloud }
+
+    public class RoomModel : MonoBehaviour
+    {
+        public static ScanMode Mode = ScanMode.Model;
+        public static event Action ModeChanged;
+
+        public static void SetMode(ScanMode m)
+        {
+            if (Mode == m) return;
+            Mode = m;
+            ModeChanged?.Invoke();
+        }
+
+        public static readonly string[] FurnitureKinds =
+            { "desk", "table", "chair", "sofa", "storage", "bed", "screen", "lamp", "plant", "other" };
+        public static readonly string[] OpeningKinds = { "door", "window" };
+
+        /// <summary>Current model in Revit axes (metres), or null before the room is loaded.</summary>
+        public RoomData Data { get; private set; }
+        /// <summary>Height of the scanned floor in Unity coordinates.</summary>
+        public float FloorY { get; private set; }
+        public bool Edited { get; private set; }
+        /// <summary>Raised when elements are added, removed or replaced (not during a drag).</summary>
+        public event Action Changed;
+
+        private void Start()
+        {
+            MRUK.Instance.RegisterSceneLoadedCallback(ResetFromRoom);
+        }
+
+        /// <summary>Reads the room setup again, dropping your edits.</summary>
+        public void ResetFromRoom()
+        {
+            var room = MRUK.Instance != null ? MRUK.Instance.GetCurrentRoom() : null;
+            if (room == null) { Data = null; FloorY = 0; }
+            else
+            {
+                FloorY = room.FloorAnchor != null ? room.FloorAnchor.transform.position.y : 0f;
+                Data = Build(room, FloorY);
+            }
+            Edited = false;
+            Changed?.Invoke();
+        }
+
+        public void MarkEdited(bool structural)
+        {
+            Edited = true;
+            if (structural) Changed?.Invoke();
+        }
+
+        /// <summary>A copy to send, so later edits don't change a message being sent.</summary>
+        public RoomData CopyForSending() => Data == null ? null : JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data));
+
+        // ---------- Finding and changing elements ----------
+
+        public WallData Wall(string id) => Array.Find(Data?.walls ?? new WallData[0], w => w.id == id);
+        public OpeningData Opening(string id) => Array.Find(Data?.openings ?? new OpeningData[0], o => o.id == id);
+        public FurnitureData Furniture(string id) => Array.Find(Data?.furniture ?? new FurnitureData[0], f => f.id == id);
+
+        public void Delete(string id)
+        {
+            if (Data == null) return;
+            bool wall = Wall(id) != null;
+            Data.walls = Array.FindAll(Data.walls, w => w.id != id);
+            Data.openings = Array.FindAll(Data.openings, o => o.id != id && (!wall || o.wallId != id));
+            Data.furniture = Array.FindAll(Data.furniture, f => f.id != id);
+            if (wall) Data.floorOutline = new Pt2[0]; // Revit redraws the floor from the walls
+            MarkEdited(true);
+        }
+
+        /// <summary>The next kind in the list (door -> window, desk -> table -> chair ...).</summary>
+        public void CycleKind(string id)
+        {
+            var o = Opening(id);
+            if (o != null) { o.kind = Next(OpeningKinds, o.kind); MarkEdited(true); return; }
+            var f = Furniture(id);
+            if (f != null) { f.kind = Next(FurnitureKinds, f.kind); MarkEdited(true); }
+        }
+
+        private static string Next(string[] list, string cur)
+        {
+            int i = Array.IndexOf(list, cur);
+            return list[(i + 1) % list.Length];
+        }
+
+        // ---------- Axes ----------
+
+        // Unity: x right, y up, z forward (left-handed). Revit: x, y horizontal, z up. Swap y and z.
+        public static Pt3 ToRevit(Vector3 v, float floorY) => new Pt3(v.x, v.z, v.y - floorY);
+        public static Pt2 ToRevit2(Vector3 v) => new Pt2(v.x, v.z);
+        public Vector3 ToUnity(Pt3 p) => new Vector3(p.x, p.z + FloorY, p.y);
+        public Vector3 ToUnity(Pt2 p, float z) => new Vector3(p.x, z + FloorY, p.y);
+        /// <summary>Horizontal Revit direction (x, y) as a Unity direction.</summary>
+        public static Vector3 Dir(Pt2 d) => new Vector3(d.x, 0, d.y);
+
+        // ---------- Reading the room setup ----------
+
+        private static RoomData Build(MRUKRoom room, float floorY)
+        {
+            var floor = room.FloorAnchor;
+            var data = new RoomData
+            {
+                capturedAt = DateTime.UtcNow.ToString("o"),
+                device = SystemInfo.deviceModel,
+                ceilingHeight = room.CeilingAnchor != null ? room.CeilingAnchor.transform.position.y - floorY : 0f,
+            };
+
+            // Floor outline
+            var outline = new List<Pt2>();
+            if (floor != null && floor.PlaneBoundary2D != null)
+                foreach (var p in floor.PlaneBoundary2D)
+                    outline.Add(ToRevit2(floor.transform.TransformPoint(new Vector3(p.x, p.y, 0f))));
+            data.floorOutline = outline.ToArray();
+
+            // Walls
+            var walls = new List<WallData>();
+            var wallIds = new Dictionary<MRUKAnchor, string>();
+            foreach (var w in room.WallAnchors)
+            {
+                if (w == null || !w.PlaneRect.HasValue) continue;
+                Rect r = w.PlaneRect.Value;
+                Transform t = w.transform;
+                Vector3 bl = t.TransformPoint(new Vector3(r.xMin, r.yMin, 0f));
+                Vector3 br = t.TransformPoint(new Vector3(r.xMax, r.yMin, 0f));
+                Vector3 tl = t.TransformPoint(new Vector3(r.xMin, r.yMax, 0f));
+                Vector3 n = t.forward; n.y = 0f; n.Normalize();
+
+                string id = "W" + (walls.Count + 1);
+                wallIds[w] = id;
+                walls.Add(new WallData
+                {
+                    id = id,
+                    start = ToRevit2(bl),
+                    end = ToRevit2(br),
+                    normal = ToRevit2(n),
+                    baseZ = bl.y - floorY,
+                    height = tl.y - bl.y,
+                });
+            }
+            data.walls = walls.ToArray();
+
+            // Doors, windows and furniture
+            var openings = new List<OpeningData>();
+            var furniture = new List<FurnitureData>();
+            foreach (var a in room.Anchors)
+            {
+                if (a == null) continue;
+                string label = a.Label.ToString().ToUpperInvariant();
+                bool isDoor = label.Contains("DOOR");
+                bool isWindow = label.Contains("WINDOW");
+                if ((isDoor || isWindow) && a.PlaneRect.HasValue)
+                {
+                    Rect r = a.PlaneRect.Value;
+                    Vector3 c = a.transform.TransformPoint(new Vector3(r.center.x, r.center.y, 0f));
+                    string wallId = "";
+                    if (room.TryGetAnchorParent(a, out var parent) && parent != null && wallIds.TryGetValue(parent, out var pid))
+                        wallId = pid;
+                    openings.Add(new OpeningData
+                    {
+                        id = (isDoor ? "D" : "N") + (openings.Count + 1),
+                        kind = isDoor ? "door" : "window",
+                        wallId = wallId,
+                        center = ToRevit(c, floorY),
+                        width = r.width,
+                        height = r.height,
+                    });
+                    continue;
+                }
+
+                if (!a.VolumeBounds.HasValue) continue;
+                if (label.Contains("WALL") || label.Contains("FLOOR") || label.Contains("CEILING") || label.Contains("GLOBAL_MESH")) continue;
+                var f = FurnitureFromVolume(a, floorY);
+                if (f == null) continue;
+                f.id = "F" + (furniture.Count + 1);
+                f.kind = KindFromLabel(label);
+                furniture.Add(f);
+            }
+            data.openings = openings.ToArray();
+            data.furniture = furniture.ToArray();
+            return data;
+        }
+
+        private static string KindFromLabel(string label)
+        {
+            if (label.Contains("TABLE")) return "table";
+            if (label.Contains("COUCH") || label.Contains("SOFA")) return "sofa";
+            if (label.Contains("CHAIR")) return "chair";
+            if (label.Contains("STORAGE")) return "storage";
+            if (label.Contains("BED")) return "bed";
+            if (label.Contains("SCREEN")) return "screen";
+            if (label.Contains("LAMP")) return "lamp";
+            if (label.Contains("PLANT")) return "plant";
+            return "other";
+        }
+
+        /// <summary>The anchor's box as footprint centre, width, depth, height and angle.</summary>
+        private static FurnitureData FurnitureFromVolume(MRUKAnchor a, float floorY)
+        {
+            Bounds b = a.VolumeBounds.Value;
+            Transform t = a.transform;
+            var corners = new Vector3[8];
+            for (int i = 0; i < 8; i++)
+            {
+                var local = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                corners[i] = t.TransformPoint(local);
+            }
+
+            // The anchor axis that lies flattest is the width direction.
+            Vector3 u = Vector3.zero; float best = -1;
+            foreach (var axis in new[] { t.right, t.up, t.forward })
+            {
+                var hz = new Vector3(axis.x, 0, axis.z);
+                if (hz.magnitude > best) { best = hz.magnitude; u = hz; }
+            }
+            if (best < 0.1f) return null;
+            u.Normalize();
+            Vector3 v = Vector3.Cross(u, Vector3.up);
+
+            float uMin = float.MaxValue, uMax = float.MinValue, vMin = float.MaxValue, vMax = float.MinValue;
+            float yMin = float.MaxValue, yMax = float.MinValue;
+            foreach (var c in corners)
+            {
+                float cu = Vector3.Dot(c, u), cv = Vector3.Dot(c, v);
+                uMin = Mathf.Min(uMin, cu); uMax = Mathf.Max(uMax, cu);
+                vMin = Mathf.Min(vMin, cv); vMax = Mathf.Max(vMax, cv);
+                yMin = Mathf.Min(yMin, c.y); yMax = Mathf.Max(yMax, c.y);
+            }
+            Vector3 centre = u * ((uMin + uMax) / 2) + v * ((vMin + vMax) / 2);
+            centre.y = Mathf.Max(yMin, floorY);
+            return new FurnitureData
+            {
+                center = ToRevit(centre, floorY),
+                width = uMax - uMin,
+                depth = vMax - vMin,
+                height = yMax - centre.y,
+                angle = Mathf.Atan2(u.z, u.x) * Mathf.Rad2Deg,
+            };
+        }
+    }
+}

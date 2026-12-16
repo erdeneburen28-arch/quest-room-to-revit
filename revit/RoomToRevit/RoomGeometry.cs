@@ -111,6 +111,15 @@ namespace RoomToRevit
 
             foreach (var p in room.floorOutline) plan.FloorOutline.Add(S(P(p)));
             plan.FloorOutline = Simplify(plan.FloorOutline, 0.01);
+            if (plan.FloorOutline.Count < 3 && plan.Walls.Count >= 3)
+            {
+                // Walls were edited on the headset: outline the floor from the wall corners instead.
+                var corners = new List<V2>();
+                foreach (var w in plan.Walls)
+                    foreach (var p in new[] { w.Start, w.End })
+                        if (!corners.Any(q => q.DistanceTo(p) < 0.05)) corners.Add(p);
+                plan.FloorOutline = corners.OrderBy(p => Math.Atan2(p.Y - centre.Y, p.X - centre.X)).ToList();
+            }
             plan.CeilingHeight = room.ceilingHeight * cal.ScaleZ;
 
             foreach (var o in room.openings)

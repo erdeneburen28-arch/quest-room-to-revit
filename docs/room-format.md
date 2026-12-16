@@ -15,6 +15,8 @@ The headset sends one JSON message per scan, and also saves it as
 | `walls[]` | `id`, `start`/`end` (bottom edge of the **interior** face), `normal` (points into the room), `baseZ`, `height` |
 | `openings[]` | `id`, `kind` (`door`/`window`), `wallId` (host wall, may be empty), `center {x,y,z}`, `width`, `height` |
 
+| `mode` | `model` (Revit builds walls, doors, windows, furniture) or `pointcloud` (Revit only adds the scan layers and leaves the model alone). Missing = build everything that came |
+| `furniture[]` | `id`, `kind` (`desk`, `table`, `chair`, `sofa`, `storage`, `bed`, `screen`, `lamp`, `plant`, `other`), `center {x,y,z}` (middle of the bottom face), `width`, `depth`, `height`, `angle` (degrees, direction of the width side, counter-clockwise from +x) |
 | `scanPoints` | Number of walk-around scan points that follow (0 if none) |
 | `keyframes` | Number of camera photos that follow the points (0 if none) |
 

@@ -11,7 +11,7 @@ namespace RoomToRevit
 {
     public class BuildReport
     {
-        public int Walls, Floors, Ceilings, Doors, Windows, PlainOpenings, Removed;
+        public int Walls, Floors, Ceilings, Doors, Windows, PlainOpenings, Removed, Furniture, FurnitureBoxes;
         public List<string> Notes = new List<string>();
 
         public override string ToString()
@@ -21,6 +21,8 @@ namespace RoomToRevit
             sb.AppendLine($"Floor: {Floors}   Ceiling: {Ceilings}");
             sb.AppendLine($"Doors: {Doors}   Windows: {Windows}");
             if (PlainOpenings > 0) sb.AppendLine($"Plain openings (no matching family found): {PlainOpenings}");
+            if (Furniture + FurnitureBoxes > 0)
+                sb.AppendLine($"Furniture: {Furniture} families" + (FurnitureBoxes > 0 ? $", {FurnitureBoxes} plain boxes (no matching family found)" : ""));
             if (Removed > 0) sb.AppendLine($"Replaced {Removed} elements from the previous scan.");
             foreach (var n in Notes) sb.AppendLine("- " + n);
             return sb.ToString().TrimEnd();
@@ -298,7 +300,7 @@ namespace RoomToRevit
             return removed;
         }
 
-        private static void Mark(Element e) => e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(Marker);
+        internal static void Mark(Element e) => e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(Marker);
 
         public static Level PickLevel(Document doc)
         {

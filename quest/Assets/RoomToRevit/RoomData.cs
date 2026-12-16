@@ -47,9 +47,22 @@ namespace RoomToRevit
     }
 
     [Serializable]
+    public class FurnitureData
+    {
+        public string id;
+        public string kind;    // desk, table, chair, sofa, storage, bed, screen, lamp, plant, other
+        public Pt3 center;     // centre of the bottom face
+        public float width;    // along the angle direction
+        public float depth;
+        public float height;
+        public float angle;    // degrees, direction of the width side, counter-clockwise from Revit +x
+    }
+
+    [Serializable]
     public class RoomData
     {
         public string format = "room2revit/1";
+        public string mode;    // "model" or "pointcloud": what Revit should build from this message
         public string units = "meters";
         public string capturedAt;
         public string device;
@@ -57,6 +70,7 @@ namespace RoomToRevit
         public Pt2[] floorOutline;
         public WallData[] walls;
         public OpeningData[] openings;
+        public FurnitureData[] furniture;
         // Number of scan points that follow the JSON line as binary data (see docs/room-format.md).
         public int scanPoints;
         public int keyframes; // camera photos after the scan points

@@ -51,7 +51,12 @@ namespace RoomToRevit
         /// <summary>Builds the Revit model, then the scan layers (if the scan has points).</summary>
         public static BuildReport BuildAll(Autodesk.Revit.DB.Document doc, RoomData room)
         {
-            var report = RoomBuilder.Build(doc, room, Calibration);
+            var report = new BuildReport();
+            if (!room.IsPointCloudOnly)
+            {
+                report = RoomBuilder.Build(doc, room, Calibration);
+                FurnitureBuilder.Build(doc, room, Calibration, report);
+            }
             if (room.Scan != null) ScanLayers.Build(doc, room, Calibration, report);
             return report;
         }
@@ -84,7 +89,7 @@ namespace RoomToRevit
             try
             {
                 var report = App.BuildAll(doc, room);
-                if (report.Walls == 0 || room.Scan != null || report.Notes.Any(n => n.Contains("skipped")))
+                if ((report.Walls == 0 && !room.IsPointCloudOnly) || room.Scan != null || report.Notes.Any(n => n.Contains("skipped")))
                     TaskDialog.Show("Room to Revit", report.ToString());
             }
             catch (Exception e)
