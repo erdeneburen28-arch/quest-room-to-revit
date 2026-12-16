@@ -66,7 +66,9 @@ namespace RoomToRevit
         public static bool PointerOverUi { get; private set; }
 
         private ScannerGun _gun;
-        private HudButton _gunBtn;
+        private HudButton _gunBtn, _densityBtn;
+        private HudSlider _sizeSlider, _activeSlider;
+        private GameObject _pointsGroup;
         private static Material _mat;
         private static Texture2D _rounded;
 
@@ -141,8 +143,16 @@ namespace RoomToRevit
             _meshBtn = Button(_panel, "Mesh", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _layers?.Toggle(LayerView.Layer.Mesh));
             _cloudBtn = Button(_panel, "Point cloud", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _layers?.Toggle(LayerView.Layer.PointCloud));
 
-            // Editing (Revit model mode)
+            // Point cloud options (same spot as EDIT, which only shows in Revit model mode)
             y -= 0.095f;
+            _pointsGroup = Group("Point options");
+            Section(_pointsGroup.transform, "POINTS", y);
+            _densityBtn = Button(_pointsGroup.transform, "Density: Normal", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.CycleDensity());
+            _sizeSlider = Slider(_pointsGroup.transform, (Col(1, 3) + Col(2, 3)) / 2, y - 0.035f, ColW(3) * 2 + 0.01f,
+                0.003f, 0.04f, _scan != null ? _scan.PointSize : 0.015f, v => { if (_scan != null) _scan.PointSize = v; },
+                v => $"Dot size: {v * 1000:0} mm");
+
+            // Editing (Revit model mode)
             _editGroup = Group("Edit buttons");
             Section(_editGroup.transform, "EDIT", y);
             _editInfo = Text(_editGroup.transform, "", new Vector3(-PanelW / 2 + 0.07f, y, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
@@ -159,6 +169,22 @@ namespace RoomToRevit
             // Resize handle, bottom right corner
             _corner = Button(_panel, "", PanelW / 2 - 0.018f, -PanelH / 2 + 0.018f, 0.022f, 0.022f, null);
             _corner.Init(_corner.GetComponent<Renderer>(), HandleColor, null);
+        }
+
+        /// <summary>A Quest-style slider: point at it, hold the trigger and slide.</summary>
+        private HudSlider Slider(Transform parent, float x, float y, float w, float min, float max, float value,
+            Action<float> onChange, Func<float, string> label)
+        {
+            var track = Quad(parent, "Slider", new Vector2(w, 0.012f), new Vector3(x, y - 0.008f, -0.002f), ButtonColor, 0.006f);
+            var col = track.AddComponent<BoxCollider>();
+            col.size = new Vector3(1, 5f, 0.01f); // easier to hit than the thin track
+            var fill = Quad(track.transform, "Fill", new Vector2(1, 1), Vector3.zero, OnColor, 0.006f);
+            fill.transform.localPosition = new Vector3(0, 0, -0.001f);
+            var knob = Quad(track.transform, "Knob", new Vector2(0.03f / w, 2.2f), new Vector3(0, 0, -0.002f), TextColor, 0.015f);
+            var text = Text(parent, "", new Vector3(x, y + 0.012f, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+            var s = track.AddComponent<HudSlider>();
+            s.Init(fill.transform, knob.transform, text, min, max, value, onChange, label);
+            return s;
         }
 
         private GameObject Group(string name)
@@ -282,6 +308,7 @@ namespace RoomToRevit
             _modelGroup.SetActive(model);
             _cloudGroup.SetActive(!model);
             _editGroup.SetActive(model);
+            _pointsGroup.SetActive(!model);
             _modelTab.SetOn(model);
             _cloudTab.SetOn(!model);
             if (model)
@@ -381,6 +408,7 @@ namespace RoomToRevit
                 _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
                 _pinBtn.SetOn(_follow);
             }
+            if (_densityBtn != null && _scan != null) _densityBtn.SetLabel("Density: " + _scan.DensityLabel);
             bool gunOn = _gun != null && _gun.Enabled;
             _gunBtn?.SetOn(gunOn);
             if (_scanBtn != null && _scan != null)
@@ -448,6 +476,22 @@ namespace RoomToRevit
             Vector3 dir = rot * Vector3.forward;
             var ray = new Ray(origin, dir);
 
+            // Sliding a slider
+            if (_activeSlider != null)
+            {
+                PointerOverUi = true;
+                if (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, ctrl))
+                {
+                    if (new Plane(-_panel.forward, _panel.position).Raycast(ray, out float sd))
+                    {
+                        _activeSlider.SetFromWorld(ray.GetPoint(sd));
+                        DrawLaser(origin, dir, sd, true);
+                    }
+                    return;
+                }
+                _activeSlider = null;
+            }
+
             // Moving or resizing the menu
             if (_dragging || _resizing)
             {
@@ -479,10 +523,12 @@ namespace RoomToRevit
                 PlayerPrefs.Save();
             }
 
-            HudButton hitBtn = null; ModelPick hitPick = null;
+            HudButton hitBtn = null; ModelPick hitPick = null; HudSlider hitSlider = null;
             float btnDist = 3f, pickDist = 8f;
             foreach (var h in Physics.RaycastAll(origin, dir, 8f))
             {
+                var sl = panelOn ? h.collider.GetComponent<HudSlider>() : null;
+                if (sl != null && sl.gameObject.activeInHierarchy && h.distance < btnDist) { btnDist = h.distance; hitSlider = sl; }
                 var b = panelOn ? h.collider.GetComponent<HudButton>() : null;
                 if (b != null && b.gameObject.activeInHierarchy && h.distance < btnDist) { btnDist = h.distance; hitBtn = b; }
                 var p = h.collider.GetComponent<ModelPick>();
@@ -490,8 +536,8 @@ namespace RoomToRevit
             }
 
             // Is the laser on the panel itself?
-            float dist = 1.5f; bool overUi = hitBtn != null;
-            if (hitBtn != null) dist = btnDist;
+            float dist = 1.5f; bool overUi = hitBtn != null || hitSlider != null;
+            if (overUi) dist = btnDist;
             else if (panelOn && new Plane(-_panel.forward, _panel.position).Raycast(ray, out float pd) && pd < 3f)
             {
                 Vector3 local = _panel.InverseTransformPoint(ray.GetPoint(pd));
@@ -503,6 +549,14 @@ namespace RoomToRevit
             SetHover(hitBtn);
             bool click = OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, ctrl);
             bool grip = OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger, ctrl);
+            if (hitSlider != null && click)
+            {
+                Buzz(ctrl);
+                _activeSlider = hitSlider;
+                hitSlider.SetFromWorld(ray.GetPoint(btnDist));
+                DrawLaser(origin, dir, btnDist, true);
+                return;
+            }
             if (overUi && (grip || (click && (hitBtn == null || hitBtn == _handle))))
             {
                 // Grab the menu: grip anywhere on it, or trigger on the top bar / an empty part.
@@ -604,6 +658,41 @@ namespace RoomToRevit
         {
             if (_r == null) return;
             _r.material.color = _on ? (_hover ? OnHover : On) : (_hover ? Hover : _base);
+        }
+    }
+
+    /// <summary>Slider: a track, a blue fill, a knob and a label above it.</summary>
+    public class HudSlider : MonoBehaviour
+    {
+        private Transform _fill, _knob;
+        private TextMesh _label;
+        private float _min, _max, _value;
+        private Action<float> _change;
+        private Func<float, string> _format;
+
+        public void Init(Transform fill, Transform knob, TextMesh label, float min, float max, float value,
+            Action<float> change, Func<float, string> format)
+        {
+            _fill = fill; _knob = knob; _label = label; _min = min; _max = max; _change = change; _format = format;
+            Set(value, false);
+        }
+
+        /// <summary>Moves the knob to the point on the track nearest to a world position.</summary>
+        public void SetFromWorld(Vector3 p)
+        {
+            float t = Mathf.Clamp01(transform.InverseTransformPoint(p).x + 0.5f);
+            Set(Mathf.Lerp(_min, _max, t), true);
+        }
+
+        private void Set(float v, bool notify)
+        {
+            _value = Mathf.Clamp(v, _min, _max);
+            float t = (_value - _min) / Mathf.Max(_max - _min, 1e-6f);
+            _fill.localScale = new Vector3(Mathf.Max(t, 0.001f), 1, 1);
+            _fill.localPosition = new Vector3(-0.5f + t / 2, 0, -0.001f);
+            _knob.localPosition = new Vector3(t - 0.5f, 0, -0.002f);
+            if (_label != null) _label.text = _format != null ? _format(_value) : _value.ToString("0.00");
+            if (notify) _change?.Invoke(_value);
         }
     }
 }

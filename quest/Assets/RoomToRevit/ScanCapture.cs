@@ -38,7 +38,7 @@ namespace RoomToRevit
         [Tooltip("Ignore hits further than this (metres). Depth gets noisy far away.")]
         public float maxDistance = 4.0f;
         [Tooltip("Stop adding points after this many cells.")]
-        public int maxCells = 1_500_000;
+        public int maxCells = 3_000_000;
         [Tooltip("How many points the headset preview shows at most.")]
         public int maxPreview = 150_000;
 
@@ -56,6 +56,35 @@ namespace RoomToRevit
 
         public bool IsScanning { get; private set; }
         public Renderer PreviewRenderer { get; private set; }
+
+        // ---------- Density and point size ----------
+
+        public enum DensityLevel { Normal, High, Max }
+        public DensityLevel Density { get; private set; } = DensityLevel.Normal;
+
+        /// <summary>Normal: 1.5 cm spacing. High: 1 cm. Max: 0.6 cm (the depth sensor's own detail
+        /// is coarser than this, so Max mostly helps close up, within about 1 m).</summary>
+        public void CycleDensity()
+        {
+            Density = (DensityLevel)(((int)Density + 1) % 3);
+            switch (Density)
+            {
+                case DensityLevel.Normal: cellSize = 0.015f; raysAcross = 40; raysDown = 30; break;
+                case DensityLevel.High: cellSize = 0.010f; raysAcross = 56; raysDown = 42; break;
+                case DensityLevel.Max: cellSize = 0.006f; raysAcross = 72; raysDown = 54; break;
+            }
+            PlayerPrefs.SetInt("r2r_density", (int)Density);
+        }
+
+        public string DensityLabel => Density == DensityLevel.Normal ? "Normal" : Density == DensityLevel.High ? "High" : "Max";
+
+        /// <summary>How big each dot is drawn in the headset, in metres (display only; the data is the same).</summary>
+        public float PointSize
+        {
+            get => _pointSize;
+            set { _pointSize = Mathf.Clamp(value, 0.002f, 0.05f); _previewDirty = true; PlayerPrefs.SetFloat("r2r_point_size", _pointSize); }
+        }
+        private float _pointSize = 0.015f;
 
         public void ToggleScanning()
         {
@@ -92,6 +121,15 @@ namespace RoomToRevit
         private Vector3[] _colSum = new Vector3[65536];
         private int[] _hits = new int[65536];
         private int _count;
+
+        private void Awake()
+        {
+            // Saved settings, read early so the menu shows them.
+            _pointSize = PlayerPrefs.GetFloat("r2r_point_size", 0.015f);
+            int d = PlayerPrefs.GetInt("r2r_density", 0);
+            if (d < 0 || d > 2) d = 0;
+            while ((int)Density != d) CycleDensity();
+        }
 
         private void Start()
         {
@@ -521,7 +559,7 @@ namespace RoomToRevit
                 float h = _hits[k];
                 Vector3 c = _colSum[k] / h;
                 _particles[n].position = _posSum[k] / h;
-                _particles[n].startSize = cellSize;
+                _particles[n].startSize = _pointSize;
                 _particles[n].startColor = new Color32((byte)c.x, (byte)c.y, (byte)c.z, 255);
                 _particles[n].remainingLifetime = float.MaxValue;
                 _particles[n].startLifetime = float.MaxValue;
