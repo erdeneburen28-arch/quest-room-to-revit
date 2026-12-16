@@ -72,9 +72,7 @@ namespace RoomToRevit
             var plan = new RoomPlan();
 
             // Scale around the room's centre so calibration does not move the room.
-            var pts = room.walls.SelectMany(w => new[] { P(w.start), P(w.end) }).ToList();
-            pts.AddRange(room.floorOutline.Select(P));
-            V2 c = pts.Count > 0 ? new V2(pts.Average(p => p.X), pts.Average(p => p.Y)) : new V2(0, 0);
+            V2 c = Centroid(room);
             V2 S(V2 p) => c + (p - c) * cal.ScaleXY;
 
             foreach (var w in room.walls)
@@ -130,6 +128,15 @@ namespace RoomToRevit
                 });
             }
             return plan;
+        }
+
+        /// <summary>Centre of the scanned walls and floor; calibration scales around this point.</summary>
+        public static V2 Centroid(RoomData room)
+        {
+            var pts = room.walls.Where(w => w.start != null && w.end != null)
+                .SelectMany(w => new[] { P(w.start), P(w.end) }).ToList();
+            pts.AddRange(room.floorOutline.Where(p => p != null).Select(P));
+            return pts.Count > 0 ? new V2(pts.Average(p => p.X), pts.Average(p => p.Y)) : new V2(0, 0);
         }
 
         /// <summary>

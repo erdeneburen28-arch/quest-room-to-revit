@@ -251,9 +251,16 @@ namespace RoomToRevit.EditorTools
             mruk.SceneSettings.LoadSceneOnStartup = true;
             EditorUtility.SetDirty(mruk);
 
-            // Our sender
+            // Our sender + walk-around scanner (milestone 3)
             var sender = new GameObject("Room To Revit");
             sender.AddComponent<RoomToRevit.RoomScanSender>();
+            sender.AddComponent<Meta.XR.EnvironmentRaycastManager>();
+            var pca = sender.AddComponent<Meta.XR.PassthroughCameraAccess>();
+            pca.CameraPosition = Meta.XR.PassthroughCameraAccess.CameraPositionType.Left;
+            pca.RequestedResolution = new Vector2Int(1280, 960);
+            sender.AddComponent<RoomToRevit.ScanCapture>();
+            // OVRManager option "Enabled Passthrough Camera Access" (name differs between SDK versions)
+            SetMember(mgr, "isPassthroughCameraAccessEnabled", true);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };

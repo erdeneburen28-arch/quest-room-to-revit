@@ -15,6 +15,26 @@ The headset sends one JSON message per scan, and also saves it as
 | `walls[]` | `id`, `start`/`end` (bottom edge of the **interior** face), `normal` (points into the room), `baseZ`, `height` |
 | `openings[]` | `id`, `kind` (`door`/`window`), `wallId` (host wall, may be empty), `center {x,y,z}`, `width`, `height` |
 
+| `scanPoints` | Number of walk-around scan points that follow (0 if none) |
+
+## Walk-around scan points (milestone 3)
+
+After the JSON object comes a newline, then `scanPoints` records of 28 bytes each
+(little-endian): `float x, y, z` (metres, same axes as above), `float nx, ny, nz`
+(surface normal, pointing towards where the headset looked from), then bytes
+`r, g, b, hits` (colour, and how many samples were merged into the point, max 255).
+Points are pre-merged on the headset into 1.5 cm cells.
+
+Files saved on the headset are exactly this message: `.json` without points,
+`.r2rscan` with points. Revit's **Import Scan File** opens both.
+
+## Files the Revit add-in writes
+
+In `Room2Revit scans` next to the saved Revit project (or in Documents):
+`r2r_scan_*.r2rscan` (raw), `*_mesh.obj` (coloured mesh, Y up), `*_mesh.ply` (Z up),
+`*_points.ply` (points with colours and normals) and `*.r2rpc` (the point cloud Revit
+links to; keep it next to the project).
+
 ## Network
 
 - The Revit add-in announces itself every 2 s by UDP broadcast on port **47801**:

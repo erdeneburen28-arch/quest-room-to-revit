@@ -300,7 +300,7 @@ namespace RoomToRevit
 
         private static void Mark(Element e) => e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(Marker);
 
-        private static Level PickLevel(Document doc)
+        public static Level PickLevel(Document doc)
         {
             if (doc.ActiveView?.GenLevel is Level l) return l;
             var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()

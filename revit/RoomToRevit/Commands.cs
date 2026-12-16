@@ -49,15 +49,17 @@ namespace RoomToRevit
             using var dlg = new OpenFileDialog
             {
                 Title = "Choose a room scan from the headset",
-                Filter = "Room scan (*.json)|*.json",
+                Filter = "Room scan (*.r2rscan;*.json)|*.r2rscan;*.json",
             };
             if (dlg.ShowDialog() != DialogResult.OK) return Result.Cancelled;
 
             try
             {
-                var room = RoomData.Load(dlg.FileName);
+                var room = RoomMessage.Load(dlg.FileName);
+                room.RawMessage = null; // already a file, no need to save another copy
+                room.Scan?.PrepareMeshes();
                 App.LastRoom = room;
-                var report = RoomBuilder.Build(doc, room, App.Calibration);
+                var report = App.BuildAll(doc, room);
                 TaskDialog.Show("Room to Revit", report.ToString());
                 return Result.Succeeded;
             }
@@ -88,7 +90,8 @@ namespace RoomToRevit
             if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
 
             App.Calibration = form.Result;
-            var report = RoomBuilder.Build(doc, App.LastRoom, App.Calibration);
+            App.LastRoom.RawMessage = null; // the raw scan was saved when it arrived
+            var report = App.BuildAll(doc, App.LastRoom);
             TaskDialog.Show("Room to Revit", report.ToString());
             return Result.Succeeded;
         }

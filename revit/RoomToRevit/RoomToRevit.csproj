@@ -10,6 +10,7 @@
     <AssemblyName>RoomToRevit</AssemblyName>
     <RootNamespace>RoomToRevit</RootNamespace>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

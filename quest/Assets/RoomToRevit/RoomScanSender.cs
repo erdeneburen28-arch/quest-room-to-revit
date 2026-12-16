@@ -5,6 +5,7 @@
 //   B  = save a copy on the headset only
 // Left controller:
 //   Y  = reload the room from the headset (after you redo Space Setup)
+//   X  = start / pause the walk-around scan (see ScanCapture.cs)
 //
 // The PC is found automatically on the same Wi-Fi. If that fails, type the PC's
 // IP address into "Pc Address" in the Inspector.
@@ -37,6 +38,7 @@ namespace RoomToRevit
         private UdpClient _udp;
         private Thread _udpThread;
         private bool _sceneLoaded;
+        private ScanCapture _scan;
 
         private void Start()
         {
@@ -76,7 +78,9 @@ namespace RoomToRevit
             string pcLine = string.IsNullOrEmpty(pc)
                 ? "PC: searching... (open Revit and press Start Live Link)"
                 : $"PC: {(_discoveredPcName != "" ? _discoveredPcName : pc)}";
-            if (_status != null) _status.text = _statusText + "\n" + pcLine;
+            var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
+            string scanLine = scan == null ? "" : "\n" + (scan.Status != "" ? scan.Status : "X = start walk-around scan");
+            if (_status != null) _status.text = _statusText + scanLine + "\n" + pcLine;
         }
 
         private string TargetPc() => string.IsNullOrWhiteSpace(pcAddress) ? _discoveredPc : pcAddress.Trim();
@@ -101,8 +105,25 @@ namespace RoomToRevit
                 return;
             }
 
-            string json = JsonUtility.ToJson(data, true);
-            string file = SaveCopy(json);
+            // Walk-around scan points, if any, go after the JSON line as binary data.
+            var scan = FindFirstObjectByType<ScanCapture>();
+            byte[] payload;
+            using (var ms = new MemoryStream())
+            {
+                float floorY = room.FloorAnchor != null ? room.FloorAnchor.transform.position.y : 0f;
+                var points = new MemoryStream();
+                data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
+                string line = JsonUtility.ToJson(data, false) + "\n";
+                byte[] head = Encoding.UTF8.GetBytes(line);
+                ms.Write(head, 0, head.Length);
+                points.Position = 0;
+                points.CopyTo(ms);
+                payload = ms.ToArray();
+            }
+
+            string file;
+            try { file = SaveCopy(payload, data.scanPoints > 0); }
+            catch (Exception e) { file = "(not saved: " + e.Message + ")"; }
 
             if (!toPc)
             {
@@ -118,7 +139,10 @@ namespace RoomToRevit
             }
 
             _sending = true;
-            _statusText = "Sending to Revit...";
+            _statusText = data.scanPoints > 0
+                ? $"Sending room + {data.scanPoints:N0} scan points to Revit..."
+                : "Sending to Revit...";
+            int walls = data.walls.Length, openings = data.openings.Length, pts = data.scanPoints;
             Task.Run(() =>
             {
                 try
@@ -126,14 +150,15 @@ namespace RoomToRevit
                     using var client = new TcpClient();
                     if (!client.ConnectAsync(pc, DataPort).Wait(5000))
                         throw new Exception("PC did not answer within 5 seconds.");
+                    client.SendTimeout = 60000;
+                    client.ReceiveTimeout = 60000;
                     using var stream = client.GetStream();
-                    byte[] bytes = Encoding.UTF8.GetBytes(json.Replace("\n", " ").Replace("\r", " ") + "\n");
-                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Write(payload, 0, payload.Length);
                     stream.Flush();
                     using var reader = new StreamReader(stream, Encoding.UTF8);
                     string reply = reader.ReadLine() ?? "";
                     _statusText = reply.StartsWith("OK")
-                        ? $"Sent {data.walls.Length} walls, {data.openings.Length} openings.\nRevit is building the model."
+                        ? $"Sent {walls} walls, {openings} openings, {pts:N0} points.\nRevit is building the model."
                         : "Revit replied: " + reply;
                 }
                 catch (Exception e)
@@ -225,12 +250,13 @@ namespace RoomToRevit
             return data;
         }
 
-        private static string SaveCopy(string json)
+        private static string SaveCopy(byte[] payload, bool hasScan)
         {
             string dir = Path.Combine(Application.persistentDataPath, "scans");
             Directory.CreateDirectory(dir);
-            string file = Path.Combine(dir, $"room_{DateTime.Now:yyyyMMdd_HHmmss}.json");
-            File.WriteAllText(file, json);
+            string ext = hasScan ? "r2rscan" : "json";
+            string file = Path.Combine(dir, $"room_{DateTime.Now:yyyyMMdd_HHmmss}.{ext}");
+            File.WriteAllBytes(file, payload);
             return file;
         }
 

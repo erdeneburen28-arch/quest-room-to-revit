@@ -16,7 +16,7 @@ namespace RoomToRevit
     {
         public const int DataPort = 47800;
         public const int DiscoveryPort = 47801;
-        private const int MaxMessageBytes = 50 * 1024 * 1024;
+        private const int MaxMessageBytes = 16 * 1024 * 1024; // JSON part only
 
         private readonly Action<RoomData> _onRoom;
         private TcpListener _listener;
@@ -53,20 +53,22 @@ namespace RoomToRevit
                 try
                 {
                     using var client = _listener.AcceptTcpClient();
-                    client.ReceiveTimeout = 15000;
+                    client.ReceiveTimeout = 60000;
                     using var stream = client.GetStream();
-                    string json = ReadLine(stream);
+                    RoomData room = null;
                     string reply;
                     try
                     {
-                        var room = RoomData.Parse(json);
+                        room = RoomMessage.Parse(ReadMessage(new BufferedStream(stream, 1 << 16)));
                         LastReceived = DateTime.Now;
-                        _onRoom(room);
-                        reply = $"OK {room.walls.Length} walls";
+                        reply = $"OK {room.walls.Length} walls, {room.scanPoints} points";
                     }
                     catch (Exception e) { reply = "ERR " + e.Message.Replace('\n', ' '); }
                     byte[] bytes = Encoding.UTF8.GetBytes(reply + "\n");
                     stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush();
+                    // Reply first, then do the slow work, so the headset isn't kept waiting.
+                    if (room != null) _onRoom(room);
                 }
                 catch (SocketException) when (!_running) { return; }
                 catch (ObjectDisposedException) { return; }
@@ -74,20 +76,50 @@ namespace RoomToRevit
             }
         }
 
-        private static string ReadLine(Stream s)
+        /// <summary>Reads one JSON object, the newline after it, and the binary scan points it announces.</summary>
+        private static byte[] ReadMessage(Stream s)
         {
-            var buf = new MemoryStream();
-            var one = new byte[64 * 1024];
+            var head = new MemoryStream();
+            int depth = 0; bool inString = false, escape = false, started = false;
             while (true)
             {
-                int n = s.Read(one, 0, one.Length);
-                if (n <= 0) break;
-                int nl = Array.IndexOf(one, (byte)'\n', 0, n);
-                if (nl >= 0) { buf.Write(one, 0, nl); break; }
-                buf.Write(one, 0, n);
-                if (buf.Length > MaxMessageBytes) throw new InvalidDataException("Message too large.");
+                int b = s.ReadByte();
+                if (b < 0) throw new EndOfStreamException("Connection closed early.");
+                head.WriteByte((byte)b);
+                if (head.Length > MaxMessageBytes) throw new InvalidDataException("Message too large.");
+                if (inString)
+                {
+                    if (escape) escape = false;
+                    else if (b == '\\') escape = true;
+                    else if (b == '"') inString = false;
+                    continue;
+                }
+                if (b == '"') inString = true;
+                else if (b == '{') { depth++; started = true; }
+                else if (b == '}' && --depth == 0 && started) break;
             }
-            return Encoding.UTF8.GetString(buf.ToArray());
+            byte[] headBytes = head.ToArray();
+            var info = RoomData.Parse(Encoding.UTF8.GetString(headBytes));
+            int n = info.scanPoints;
+            if (n < 0 || n > ScanCloud.MaxPoints) throw new InvalidDataException("Bad point count.");
+
+            // skip to the end of the line
+            int c;
+            while ((c = s.ReadByte()) >= 0 && c != '\n') { }
+            if (n == 0) return headBytes;
+            if (c < 0) throw new EndOfStreamException("Scan points missing.");
+
+            var msg = new byte[headBytes.Length + 1 + (long)n * ScanCloud.BytesPerPoint];
+            Buffer.BlockCopy(headBytes, 0, msg, 0, headBytes.Length);
+            msg[headBytes.Length] = (byte)'\n';
+            int off = headBytes.Length + 1;
+            while (off < msg.Length)
+            {
+                int r = s.Read(msg, off, msg.Length - off);
+                if (r <= 0) throw new EndOfStreamException("Scan points cut short.");
+                off += r;
+            }
+            return msg;
         }
 
         private void AnnounceLoop()

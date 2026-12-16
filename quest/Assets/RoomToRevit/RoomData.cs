@@ -57,5 +57,7 @@ namespace RoomToRevit
         public Pt2[] floorOutline;
         public WallData[] walls;
         public OpeningData[] openings;
+        // Number of scan points that follow the JSON line as binary data (see docs/room-format.md).
+        public int scanPoints;
     }
 }

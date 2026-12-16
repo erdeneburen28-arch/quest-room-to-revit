@@ -64,6 +64,10 @@ If step 4 fails, copy the red error text and send it.
 3. On the headset, open **RoomToRevitQuest**. The text in front of you should show your PC's name.
 4. Press **A**. The room appears in Revit.
    - **B** saves a copy on the headset only. **Y** reloads the room after a new Space Setup.
+   - **X** starts or pauses the walk-around scan. Look slowly at every wall, the floor, the
+     ceiling and furniture, from about 1 to 3 m away. Coloured dots show what is captured.
+     Clicking the **left thumbstick** clears the scan. Then press **A** to send everything.
+   - The first time you press X the headset asks for camera access: allow it.
    - If the PC is never found, type the PC address shown in Revit into **Pc Address** on the
      `Room To Revit` object in Unity, and build again.
 5. Measure 2 or 3 walls with a tape, corner to corner, plus the ceiling height. In Revit

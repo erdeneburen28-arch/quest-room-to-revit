@@ -38,6 +38,15 @@ namespace RoomToRevit
         public Pt2[] floorOutline;
         public WallData[] walls;
         public OpeningData[] openings;
+        public int scanPoints;
+
+        /// <summary>Walk-around scan points, if the message carried any. Not part of the JSON.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public ScanCloud Scan;
+
+        /// <summary>The message exactly as received, so it can be saved as a .r2rscan file.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public byte[] RawMessage;
 
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {
