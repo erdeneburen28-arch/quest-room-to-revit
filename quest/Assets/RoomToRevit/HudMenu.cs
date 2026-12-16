@@ -1,8 +1,11 @@
 // Quest-style floating menu: a dark rounded panel you point at with the controller laser
 // and click with the trigger.
 //
-// The menu follows your head. To move it: point at the bar on top, hold the trigger and drag;
-// it then stays at that spot in your view. Left controller Menu button (≡) hides or shows it.
+// The menu stays where you put it in the room. To move it: point anywhere on it and hold the
+// grip (or hold the trigger on an empty part / the top bar), then move the controller. While
+// holding: stick up/down = push away / pull closer, stick left/right = smaller / bigger.
+// To resize: drag the corner handle (bottom right) with the trigger.
+// Left controller Menu button (≡) brings it in front of you, or hides it.
 //
 // Two modes (tabs at the top):
 //   Revit model - walls, doors, windows, furniture; edit them with the controller (ModelEditor)
@@ -25,8 +28,8 @@ namespace RoomToRevit
         static readonly Color HandleColor = new Color(0.55f, 0.57f, 0.62f, 0.9f);
 
         const float PanelW = 0.46f, PanelH = 0.60f;
-        static readonly Vector3 DefaultOffset = new Vector3(0f, -0.12f, 0.6f);
-        const string OffsetKey = "r2r_menu_offset";
+        const string ScaleKey = "r2r_menu_scale";
+        const float MinScale = 0.5f, MaxScale = 2.5f;
 
         private RoomScanSender _sender;
         private ScanCapture _scan;
@@ -40,15 +43,16 @@ namespace RoomToRevit
         private readonly List<HudButton> _buttons = new List<HudButton>();
         private HudButton _hover;
 
-        private HudButton _scanBtn, _modelBtn, _meshBtn, _cloudBtn, _modelTab, _cloudTab, _handle;
+        private HudButton _scanBtn, _modelBtn, _meshBtn, _cloudBtn, _modelTab, _cloudTab, _handle, _corner;
         private HudButton _typeBtn, _turnBtn;
         private GameObject _modelGroup, _cloudGroup, _editGroup;
 
-        // Following the head
-        private Vector3 _offset = DefaultOffset;
-        private bool _dragging;
+        // Moving and resizing
+        private float _scale = 1f;
+        private bool _dragging, _resizing, _dragWithGrip;
         private float _dragDist;
-        private Vector3 _dragGrabOffset;
+        private Vector3 _dragGrabLocal;   // grabbed point, in the panel's own coordinates
+        private float _resizeStartScale, _resizeStartDist;
 
         private static Material _mat;
         private static Texture2D _rounded;
@@ -66,11 +70,12 @@ namespace RoomToRevit
             _scan = FindFirstObjectByType<ScanCapture>();
             _layers = FindFirstObjectByType<LayerView>();
             _editor = FindFirstObjectByType<ModelEditor>();
-            LoadOffset();
+            _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             BuildPanel();
+            _panel.localScale = Vector3.one * _scale;
             BuildLaser();
             SetMode(RoomModel.Mode, true);
-            Invoke(nameof(Show), 0.5f); // wait for head tracking
+            Invoke(nameof(PlaceInFront), 0.5f); // wait for head tracking
         }
 
         // ---------- Layout ----------
@@ -132,7 +137,11 @@ namespace RoomToRevit
             Button(_editGroup.transform, "Delete", Col(4, 5), by, bw, bh, () => _editor?.DeleteSelected());
             _editHint = Text(_editGroup.transform, "", new Vector3(-PanelW / 2 + 0.025f, by - 0.04f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
 
-            Text(_panel, "Drag the top bar to move me.  ≡ menu button: show / hide", new Vector3(0, -PanelH / 2 + 0.016f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+            Text(_panel, "Grip anywhere: move.  Corner: resize.  ≡ button: bring here / hide", new Vector3(0, -PanelH / 2 + 0.016f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+
+            // Resize handle, bottom right corner
+            _corner = Button(_panel, "", PanelW / 2 - 0.018f, -PanelH / 2 + 0.018f, 0.022f, 0.022f, null);
+            _corner.Init(_corner.GetComponent<Renderer>(), HandleColor, null);
         }
 
         private GameObject Group(string name)
@@ -270,47 +279,26 @@ namespace RoomToRevit
             }
         }
 
-        // ---------- Following the head ----------
+        // ---------- Placing ----------
 
-        private void LoadOffset()
-        {
-            string s = PlayerPrefs.GetString(OffsetKey, "");
-            var parts = s.Split(',');
-            if (parts.Length == 3 && float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float x)
-                && float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float y)
-                && float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float z)
-                && z > 0.2f && z < 2f)
-                _offset = new Vector3(x, y, z);
-        }
-
-        private void SaveOffset()
-        {
-            var ci = System.Globalization.CultureInfo.InvariantCulture;
-            PlayerPrefs.SetString(OffsetKey, $"{_offset.x.ToString(ci)},{_offset.y.ToString(ci)},{_offset.z.ToString(ci)}");
-            PlayerPrefs.Save();
-        }
-
-        public void Show()
-        {
-            if (_panel == null) return;
-            _panel.gameObject.SetActive(true);
-            Follow(1f); // jump straight there
-        }
-
-        /// <summary>Glides the panel to its spot in front of your head (amount 1 = jump).</summary>
-        private void Follow(float amount)
+        /// <summary>Puts the menu in front of you, upright, and leaves it there.</summary>
+        public void PlaceInFront()
         {
             var cam = Camera.main;
-            if (cam == null || _dragging) return;
-            Transform head = cam.transform;
-            Vector3 target = head.TransformPoint(_offset);
-            _panel.position = Vector3.Lerp(_panel.position, target, amount);
-            FaceHead(head.position);
+            if (cam == null || _panel == null) return;
+            Vector3 fwd = cam.transform.forward; fwd.y = 0;
+            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.forward;
+            fwd.Normalize();
+            _panel.position = cam.transform.position + fwd * 0.6f + Vector3.down * 0.12f;
+            FaceHead(cam.transform.position);
+            _panel.gameObject.SetActive(true);
         }
 
+        /// <summary>Turns the menu to face you, staying upright.</summary>
         private void FaceHead(Vector3 headPos)
         {
             Vector3 away = _panel.position - headPos;
+            away.y = 0;
             if (away.sqrMagnitude > 1e-4f) _panel.rotation = Quaternion.LookRotation(away, Vector3.up);
         }
 
@@ -320,18 +308,21 @@ namespace RoomToRevit
         {
             if (OVRInput.GetDown(OVRInput.Button.Start))
             {
-                if (_panel.gameObject.activeSelf) _panel.gameObject.SetActive(false);
-                else Show();
+                // Hidden or out of sight: bring it here. In view: hide it.
+                if (_panel.gameObject.activeSelf && IsInView()) _panel.gameObject.SetActive(false);
+                else PlaceInFront();
             }
 
             RefreshLabels();
             UpdatePointer();
         }
 
-        private void LateUpdate()
+        private bool IsInView()
         {
-            if (_panel != null && _panel.gameObject.activeSelf)
-                Follow(1f - Mathf.Exp(-8f * Time.deltaTime)); // smooth, like Quest's own panels
+            var cam = Camera.main;
+            if (cam == null) return false;
+            Vector3 v = cam.WorldToViewportPoint(_panel.position);
+            return v.z > 0 && v.x > 0 && v.x < 1 && v.y > 0 && v.y < 1;
         }
 
         private void RefreshLabels()
@@ -406,22 +397,34 @@ namespace RoomToRevit
             Vector3 dir = rot * Vector3.forward;
             var ray = new Ray(origin, dir);
 
-            // Dragging the menu by its top bar
-            if (_dragging)
+            // Moving or resizing the menu
+            if (_dragging || _resizing)
             {
-                if (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, ctrl))
+                var held = _dragWithGrip ? OVRInput.Button.PrimaryHandTrigger : OVRInput.Button.PrimaryIndexTrigger;
+                if (OVRInput.Get(held, ctrl))
                 {
-                    if (Mathf.Abs(OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl).y) > 0.25f)
-                        _dragDist = Mathf.Clamp(_dragDist + OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl).y * Time.deltaTime, 0.25f, 1.5f);
-                    _panel.position = ray.GetPoint(_dragDist) - _dragGrabOffset;
                     var cam = Camera.main;
-                    if (cam != null) FaceHead(cam.transform.position);
+                    if (_dragging)
+                    {
+                        Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl);
+                        if (Mathf.Abs(stick.y) > 0.25f) _dragDist = Mathf.Clamp(_dragDist + stick.y * Time.deltaTime, 0.25f, 3f);
+                        if (Mathf.Abs(stick.x) > 0.25f) SetScale(_scale * (1f + stick.x * Time.deltaTime));
+                        if (cam != null) FaceHead(cam.transform.position);
+                        // Keep the grabbed spot under the laser.
+                        _panel.position += ray.GetPoint(_dragDist) - _panel.TransformPoint(_dragGrabLocal);
+                    }
+                    else if (new Plane(-_panel.forward, _panel.position).Raycast(ray, out float rd))
+                    {
+                        float d = Vector3.Distance(ray.GetPoint(rd), _panel.position);
+                        SetScale(_resizeStartScale * d / Mathf.Max(_resizeStartDist, 1e-3f));
+                        _dragDist = rd;
+                    }
                     DrawLaser(origin, dir, _dragDist, true);
                     return;
                 }
-                _dragging = false;
-                var c = Camera.main;
-                if (c != null) { _offset = c.transform.InverseTransformPoint(_panel.position); SaveOffset(); }
+                _dragging = _resizing = false;
+                PlayerPrefs.SetFloat(ScaleKey, _scale);
+                PlayerPrefs.Save();
             }
 
             HudButton hitBtn = null; ModelPick hitPick = null;
@@ -446,17 +449,33 @@ namespace RoomToRevit
 
             SetHover(hitBtn);
             bool click = OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, ctrl);
+            bool grip = OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger, ctrl);
+            if (overUi && (grip || (click && (hitBtn == null || hitBtn == _handle))))
+            {
+                // Grab the menu: grip anywhere on it, or trigger on the top bar / an empty part.
+                Buzz(ctrl);
+                _dragging = true;
+                _dragWithGrip = grip;
+                _dragDist = dist;
+                _dragGrabLocal = _panel.InverseTransformPoint(ray.GetPoint(dist));
+                DrawLaser(origin, dir, dist, true);
+                return;
+            }
+            if (hitBtn == _corner && click)
+            {
+                Buzz(ctrl);
+                _resizing = true;
+                _dragWithGrip = false;
+                _dragDist = dist;
+                _resizeStartScale = _scale;
+                _resizeStartDist = Mathf.Max(0.05f, Vector3.Distance(ray.GetPoint(dist), _panel.position));
+                DrawLaser(origin, dir, dist, true);
+                return;
+            }
             if (hitBtn != null && click)
             {
-                OVRInput.SetControllerVibration(0.3f, 0.2f, ctrl);
-                Invoke(nameof(StopBuzz), 0.05f);
-                if (hitBtn == _handle)
-                {
-                    _dragging = true;
-                    _dragDist = btnDist;
-                    _dragGrabOffset = ray.GetPoint(btnDist) - _panel.position;
-                }
-                else hitBtn.Click();
+                Buzz(ctrl);
+                hitBtn.Click();
             }
 
             if (modelMode)
@@ -474,6 +493,18 @@ namespace RoomToRevit
             _laser.SetPosition(1, origin + dir * dist);
             _dot.gameObject.SetActive(onSomething);
             _dot.position = origin + dir * dist;
+        }
+
+        private void SetScale(float s)
+        {
+            _scale = Mathf.Clamp(s, MinScale, MaxScale);
+            _panel.localScale = Vector3.one * _scale;
+        }
+
+        private void Buzz(OVRInput.Controller ctrl)
+        {
+            OVRInput.SetControllerVibration(0.3f, 0.2f, ctrl);
+            Invoke(nameof(StopBuzz), 0.05f);
         }
 
         private void StopBuzz()
