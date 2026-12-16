@@ -75,8 +75,11 @@ If step 4 fails, copy the red error text and send it.
      its type (door/window, desk/table/chair...), make it lower or taller, turn it 90°, or
      delete it. **Undo all edits** goes back to the room setup.
      **Send to Revit** sends only the model: walls, doors, windows, furniture.
-   - **Point cloud**: **Start scan**, then look slowly at every wall, the floor, the ceiling
-     and furniture, from about 1 to 3 m away. Coloured dots show what is captured, and sharp
+   - **Point cloud**: the right controller is a **scanner gun**. It shows a square on the
+     room (green = can measure there, red = can't). Hold the **trigger** and only what is
+     inside the square is captured; right stick left/right makes the square smaller/bigger.
+     Turn **Scanner gun** off in the menu to use **Start scan** instead, which captures
+     everything you look at. Scan from about 1 to 3 m away. Coloured dots show what is captured, and sharp
      camera photos are kept for the texture. **Send to Revit** sends only the dots and photos:
      Revit adds the point cloud and mesh and saves a photo-textured OBJ, without touching
      the model.

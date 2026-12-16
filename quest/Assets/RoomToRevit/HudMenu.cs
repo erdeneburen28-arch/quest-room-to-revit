@@ -62,6 +62,11 @@ namespace RoomToRevit
         private Vector3 _followOffset;   // from your head to the menu, in room directions
         private HudButton _pinBtn;
 
+        /// <summary>The laser is on the menu (or moving it): the trigger belongs to the menu.</summary>
+        public static bool PointerOverUi { get; private set; }
+
+        private ScannerGun _gun;
+        private HudButton _gunBtn;
         private static Material _mat;
         private static Texture2D _rounded;
 
@@ -70,6 +75,7 @@ namespace RoomToRevit
             // The model and its editor live next to the menu.
             if (FindFirstObjectByType<RoomModel>() == null) gameObject.AddComponent<RoomModel>();
             if (FindFirstObjectByType<ModelEditor>() == null) gameObject.AddComponent<ModelEditor>();
+            if (FindFirstObjectByType<ScannerGun>() == null) gameObject.AddComponent<ScannerGun>();
         }
 
         private void Start()
@@ -78,6 +84,7 @@ namespace RoomToRevit
             _scan = FindFirstObjectByType<ScanCapture>();
             _layers = FindFirstObjectByType<LayerView>();
             _editor = FindFirstObjectByType<ModelEditor>();
+            _gun = FindFirstObjectByType<ScannerGun>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _follow = PlayerPrefs.GetInt(FollowKey, 0) == 1;
             BuildPanel();
@@ -118,9 +125,9 @@ namespace RoomToRevit
 
             _cloudGroup = Group("Point cloud buttons");
             Section(_cloudGroup.transform, "SCAN", y);
-            _scanBtn = Button(_cloudGroup.transform, "Start scan", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.ToggleScanning());
-            Button(_cloudGroup.transform, "Clear scan", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.Clear());
-            Button(_cloudGroup.transform, "Reload room", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _sender?.ReloadRoom());
+            _gunBtn = Button(_cloudGroup.transform, "Scanner gun", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => { _gun?.Toggle(); _scan?.Pause(); });
+            _scanBtn = Button(_cloudGroup.transform, "Start scan", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => { if (_gun == null || !_gun.Enabled) _scan?.ToggleScanning(); });
+            Button(_cloudGroup.transform, "Clear scan", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.Clear());
 
             y -= 0.095f;
             Section(_panel, "SEND & SAVE", y);
@@ -374,10 +381,12 @@ namespace RoomToRevit
                 _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
                 _pinBtn.SetOn(_follow);
             }
+            bool gunOn = _gun != null && _gun.Enabled;
+            _gunBtn?.SetOn(gunOn);
             if (_scanBtn != null && _scan != null)
             {
-                _scanBtn.SetLabel(_scan.IsScanning ? "Pause scan" : (_scan.CellCount > 0 ? "Resume scan" : "Start scan"));
-                _scanBtn.SetOn(_scan.IsScanning);
+                _scanBtn.SetLabel(gunOn ? "Hold trigger" : _scan.IsScanning ? "Pause scan" : (_scan.CellCount > 0 ? "Resume scan" : "Start scan"));
+                _scanBtn.SetOn(!gunOn && _scan.IsScanning);
             }
             if (_layers != null)
             {
@@ -426,6 +435,7 @@ namespace RoomToRevit
             var ctrl = OVRInput.Controller.RTouch;
             if (!OVRInput.IsControllerConnected(ctrl)) ctrl = OVRInput.Controller.LTouch;
             var rig = FindFirstObjectByType<OVRCameraRig>();
+            PointerOverUi = _dragging || _resizing;
             if ((!panelOn && !modelMode) || rig == null || !OVRInput.IsControllerConnected(ctrl))
             {
                 _laser.enabled = false; _dot.gameObject.SetActive(false); SetHover(null);
@@ -488,6 +498,7 @@ namespace RoomToRevit
                 if (Mathf.Abs(local.x) < PanelW / 2 && Mathf.Abs(local.y) < PanelH / 2) { dist = pd; overUi = true; }
             }
             if (!overUi && hitPick != null) dist = pickDist;
+            PointerOverUi = overUi;
 
             SetHover(hitBtn);
             bool click = OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, ctrl);

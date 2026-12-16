@@ -131,7 +131,12 @@ namespace RoomToRevit
             if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick) && RoomModel.Mode == ScanMode.PointCloud) // left stick click
                 Clear();
 
-            if (IsScanning) Capture();
+            if (_gun == null) _gun = FindFirstObjectByType<ScannerGun>();
+            bool gunFiring = _gun != null && _gun.Active && _gun.IsFiring;
+            if (gunFiring) Capture(_gun);
+            else if (IsScanning) Capture(null);
+            else if (_gun != null && _gun.Active && RoomModel.Mode == ScanMode.PointCloud)
+                Status = $"{_count:N0} points, {PhotoCount} photos. Aim the square and hold the trigger to scan.";
 
             if (_previewDirty && Time.time >= _nextPreview)
             {
@@ -141,7 +146,10 @@ namespace RoomToRevit
             }
         }
 
-        private void Capture()
+        private ScannerGun _gun;
+
+        /// <summary>Captures one camera frame: everything in view, or only inside the scanner gun's square.</summary>
+        private void Capture(ScannerGun gun)
         {
             if (!HasCameraPermission()) { Status = "Scanning needs camera permission. Allow it, then press X."; return; }
             if (_raycaster == null || !EnvironmentRaycastManager.IsSupported) { Status = "Depth not available on this headset."; return; }
@@ -154,17 +162,26 @@ namespace RoomToRevit
             if (!colors.IsCreated || colors.Length < res.x * res.y) return;
             Pose pose = _camera.GetCameraPose();
 
+            // With the scanner gun, only look at the part of the camera image the square covers.
+            float u0 = 0, u1 = 1, v0 = 0, v1 = 1;
+            if (gun != null && !SquareInImage(gun, pose, out u0, out u1, out v0, out v1))
+            {
+                Status = "Aim the square at something in front of you.";
+                return;
+            }
+
             int added = 0;
             for (int j = 0; j < raysDown; j++)
             {
                 for (int i = 0; i < raysAcross; i++)
                 {
                     // Jitter inside each grid cell so repeated frames fill the gaps.
-                    float u = (i + (float)_rand.NextDouble()) / raysAcross;
-                    float v = (j + (float)_rand.NextDouble()) / raysDown;
+                    float u = u0 + (u1 - u0) * (i + (float)_rand.NextDouble()) / raysAcross;
+                    float v = v0 + (v1 - v0) * (j + (float)_rand.NextDouble()) / raysDown;
                     Ray ray = _camera.ViewportPointToRay(new Vector2(u, v), pose);
                     if (!_raycaster.Raycast(ray, out EnvironmentRaycastHit hit, maxDistance)) continue;
                     if (hit.status != EnvironmentRaycastHitStatus.Hit) continue;
+                    if (gun != null && !gun.Contains(hit.point)) continue;
 
                     int px = Mathf.Clamp((int)(u * res.x), 0, res.x - 1);
                     int py = Mathf.Clamp((int)(v * res.y), 0, res.y - 1);
@@ -176,7 +193,41 @@ namespace RoomToRevit
             }
             if (added > 0) _previewDirty = true;
             TryTakePhoto(colors, res, pose);
-            Status = $"Scanning: {_count:N0} points, {PhotoCount} photos. Look slowly at every surface. X = pause";
+            Status = gun != null
+                ? $"Scanning the square: {_count:N0} points, {PhotoCount} photos."
+                : $"Scanning: {_count:N0} points, {PhotoCount} photos. Look slowly at every surface. X = pause";
+        }
+
+        /// <summary>Which part of the camera image (0..1) holds the scanner gun's square.</summary>
+        private bool SquareInImage(ScannerGun gun, Pose pose, out float u0, out float u1, out float v0, out float v1)
+        {
+            u0 = v0 = 1; u1 = v1 = 0;
+            Vector3 f = pose.rotation * Vector3.forward;
+            Vector3 Q(float u, float v)
+            {
+                Vector3 d = _camera.ViewportPointToRay(new Vector2(u, v), pose).direction;
+                return d / Vector3.Dot(d, f);
+            }
+            Vector3 A = Q(0, 0), B = Q(1, 0) - A, C = Q(0, 1) - A;
+            float bb = Vector3.Dot(B, B), bc = Vector3.Dot(B, C), cc = Vector3.Dot(C, C), det = bb * cc - bc * bc;
+            if (Mathf.Abs(det) < 1e-9f) return false;
+            Vector3 Bd = (cc * B - bc * C) / det, Cd = (bb * C - bc * B) / det;
+            int inFront = 0;
+            foreach (var p in gun.Corners)
+            {
+                Vector3 w = p - pose.position;
+                float depth = Vector3.Dot(w, f);
+                if (depth < 0.05f) continue;
+                Vector3 q = w / depth - A;
+                float u = Vector3.Dot(q, Bd), v = Vector3.Dot(q, Cd);
+                u0 = Mathf.Min(u0, u); u1 = Mathf.Max(u1, u); v0 = Mathf.Min(v0, v); v1 = Mathf.Max(v1, v);
+                inFront++;
+            }
+            if (inFront < 4) return false;
+            const float margin = 0.02f;
+            u0 = Mathf.Clamp01(u0 - margin); u1 = Mathf.Clamp01(u1 + margin);
+            v0 = Mathf.Clamp01(v0 - margin); v1 = Mathf.Clamp01(v1 + margin);
+            return u1 - u0 > 0.005f && v1 - v0 > 0.005f;
         }
 
         // ---------- Photos for the texture ----------
