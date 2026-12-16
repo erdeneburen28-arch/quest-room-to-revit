@@ -1,6 +1,7 @@
 // Walk-around scan points received from the headset, and the meshes made from them.
 // Coordinates: metres, Revit axes (z up from the scanned floor).
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -15,6 +16,12 @@ namespace RoomToRevit
         public ScanMesh ExportMesh;
         /// <summary>Lighter mesh for the Revit layer.</summary>
         public ScanMesh RevitMesh;
+        /// <summary>Camera photos taken while scanning (may be empty).</summary>
+        public List<Keyframe> Keyframes = new List<Keyframe>();
+        /// <summary>The detailed mesh with the photos laid on it, or null.</summary>
+        public TexturedMesh Textured;
+        /// <summary>Why there is no photo texture, if there isn't one.</summary>
+        public string TextureNote;
 
         public static ScanCloud FromBytes(byte[] data, int offset, int count)
         {
@@ -38,7 +45,7 @@ namespace RoomToRevit
             return s;
         }
 
-        /// <summary>Builds both meshes. Slow (seconds), so call it off Revit's thread when possible.</summary>
+        /// <summary>Builds both meshes and the photo texture. Slow (seconds), so call it off Revit's thread when possible.</summary>
         public void PrepareMeshes(int maxRevitTriangles = 120_000)
         {
             if (Count < 100) return;
@@ -48,6 +55,66 @@ namespace RoomToRevit
                 RevitMesh = SurfaceMesher.Build(this, v);
                 if (RevitMesh.TriangleCount <= maxRevitTriangles) break;
             }
+            PrepareTexture();
+        }
+
+        private void PrepareTexture()
+        {
+            if (Keyframes.Count == 0) { TextureNote = "No camera photos in this scan (made with an older headset app?)."; return; }
+            if (ExportMesh == null || ExportMesh.TriangleCount == 0) return;
+            var views = new List<TexView>();
+            int failed = 0;
+            foreach (var k in Keyframes)
+            {
+                try
+                {
+                    var (w, h, rgb) = PhotoDecoder.Decode(k.Jpeg, k.Thumb);
+                    var v = new TexView { W = w, H = h, Rgb = rgb };
+                    Array.Copy(k.Cam, 0, v.O, 0, 3); Array.Copy(k.Cam, 3, v.A, 0, 3);
+                    Array.Copy(k.Cam, 6, v.B, 0, 3); Array.Copy(k.Cam, 9, v.C, 0, 3);
+                    views.Add(v);
+                }
+                catch (Exception) { failed++; }
+            }
+            Textured = Texturer.Build(ExportMesh, views, 4096, 8192, RevitMesh);
+            if (Textured == null) TextureNote = $"Photo texture skipped ({views.Count} usable photos, {failed} unreadable).";
+            else TextureNote = $"Photo texture: {views.Count} photos cover {100.0 * Textured.TexturedTriangles / Math.Max(1, Textured.TotalTriangles):0}% of the mesh.";
+        }
+    }
+
+    /// <summary>
+    /// One camera photo from the headset and where it looked. Cam holds 12 floats: origin O, then
+    /// A, B, C so that the pixel at (u, v) (0..1, v = 0 at the bottom) looks along A + u*B + v*C.
+    /// Same axes as the scan points.
+    /// </summary>
+    public class Keyframe
+    {
+        public const int ThumbW = 16, ThumbH = 12;
+        public const int HeaderBytes = 12 * 4 + 4 + 4 + ThumbW * ThumbH * 3 + 4;
+        public const int MaxJpegBytes = 16 * 1024 * 1024;
+        public const int MaxKeyframes = 1000;
+
+        public float[] Cam = new float[12];
+        public int W, H;
+        /// <summary>Tiny RGB copy of the photo (row 0 = bottom), to check which way up the JPEG is.</summary>
+        public byte[] Thumb;
+        public byte[] Jpeg;
+
+        /// <summary>Reads one photo at offset; returns the offset after it.</summary>
+        public static int Read(byte[] d, int o, out Keyframe k)
+        {
+            if (d.Length - o < HeaderBytes) throw new InvalidDataException("Camera photo data is cut short.");
+            k = new Keyframe();
+            for (int i = 0; i < 12; i++) k.Cam[i] = BitConverter.ToSingle(d, o + 4 * i);
+            o += 48;
+            k.W = BitConverter.ToInt32(d, o); k.H = BitConverter.ToInt32(d, o + 4); o += 8;
+            k.Thumb = new byte[ThumbW * ThumbH * 3];
+            Buffer.BlockCopy(d, o, k.Thumb, 0, k.Thumb.Length); o += k.Thumb.Length;
+            int len = BitConverter.ToInt32(d, o); o += 4;
+            if (len < 0 || len > MaxJpegBytes || d.Length - o < len) throw new InvalidDataException("Camera photo data is cut short.");
+            k.Jpeg = new byte[len];
+            Buffer.BlockCopy(d, o, k.Jpeg, 0, len);
+            return o + len;
         }
     }
 
@@ -67,6 +134,19 @@ namespace RoomToRevit
                 int start = headLen;
                 while (start < message.Length && message[start] != (byte)'\n') start++;
                 room.Scan = ScanCloud.FromBytes(message, start + 1, room.scanPoints);
+
+                // Camera photos follow the points.
+                int o = start + 1 + room.scanPoints * ScanCloud.BytesPerPoint;
+                int n = Math.Clamp(room.keyframes, 0, Keyframe.MaxKeyframes);
+                try
+                {
+                    for (int i = 0; i < n; i++)
+                    {
+                        o = Keyframe.Read(message, o, out var k);
+                        room.Scan.Keyframes.Add(k);
+                    }
+                }
+                catch (InvalidDataException) { } // keep the photos that arrived whole
             }
             room.RawMessage = message;
             return room;

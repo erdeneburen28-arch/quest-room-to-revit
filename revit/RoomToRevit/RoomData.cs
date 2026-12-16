@@ -39,6 +39,8 @@ namespace RoomToRevit
         public WallData[] walls;
         public OpeningData[] openings;
         public int scanPoints;
+        /// <summary>Number of camera photos sent after the scan points (for the photo texture).</summary>
+        public int keyframes;
 
         /// <summary>Walk-around scan points, if the message carried any. Not part of the JSON.</summary>
         [System.Text.Json.Serialization.JsonIgnore]

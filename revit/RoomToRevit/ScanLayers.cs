@@ -1,7 +1,8 @@
 // Puts the walk-around scan into Revit as two extra layers, and saves it to files:
 //   - Point cloud layer: a native Revit point cloud (our *.r2rpc format, see ScanPointCloudEngine)
 //   - Mesh layer: one coloured DirectShape (Generic Models) named "Room2Revit scan mesh"
-//   - Files: the raw scan (.r2rscan), a coloured OBJ and PLY mesh, and a PLY point cloud
+//   - Files: the raw scan (.r2rscan), a photo-textured OBJ (with .mtl + .jpg), a coloured OBJ and
+//     PLY mesh, and a PLY point cloud
 // Plus three 3D views, one per layer: point cloud, mesh, Revit model.
 using System;
 using System.Collections.Generic;
@@ -55,9 +56,18 @@ namespace RoomToRevit
                 if (room.RawMessage != null) File.WriteAllBytes(Path.Combine(dir, name + ".r2rscan"), room.RawMessage);
                 if (scan.ExportMesh != null)
                 {
+                    if (scan.Textured != null)
+                    {
+                        // Real photo texture: OBJ + MTL + JPG, opens textured in Blender, 3ds Max, MeshLab, etc.
+                        string tex = name + "_texture.jpg";
+                        PhotoDecoder.SaveJpeg(Path.Combine(dir, tex), scan.Textured.Atlas, scan.Textured.AtlasSize, scan.Textured.AtlasSize);
+                        MeshExport.WriteTexturedObj(Path.Combine(dir, name + "_textured.obj"), scan.ExportMesh, scan.Textured, tex, Xf);
+                        report.Notes.Add("Photo-textured mesh: " + name + "_textured.obj");
+                    }
                     MeshExport.WriteObj(Path.Combine(dir, name + "_mesh.obj"), scan.ExportMesh, Xf);
                     MeshExport.WritePlyMesh(Path.Combine(dir, name + "_mesh.ply"), scan.ExportMesh, Xf);
                 }
+                if (!string.IsNullOrEmpty(scan.TextureNote)) report.Notes.Add(scan.TextureNote);
                 MeshExport.WritePlyPoints(Path.Combine(dir, name + "_points.ply"), scan, Xf);
                 report.Notes.Add("Scan files saved in: " + dir);
             }

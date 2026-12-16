@@ -1,6 +1,6 @@
 // The three layers you can switch on and off in the headset, drawn over your real room:
 //   Revit model  - walls (blue), doors (orange) and windows (cyan) from the room scan
-//   Mesh         - coloured surface built on the headset from the walk-around scan
+//   Mesh         - surface built on the headset from the walk-around scan, wearing the camera photos
 //   Point cloud  - the coloured dots of the walk-around scan
 // Also writes the export files (OBJ mesh, PLY points, raw scan) to the headset storage.
 using System;
@@ -123,27 +123,63 @@ namespace RoomToRevit
 
             _meshBusy = true;
             var input = _scan.Snapshot();
+            var views = _scan.HeadsetViews();
             float voxel = meshVoxel;
-            Task.Run(() => SurfaceMesher.Build(input, voxel)).ContinueWith(t =>
+            Task.Run<(ScanMesh m, TexturedMesh tm)>(() =>
+            {
+                var m = SurfaceMesher.Build(input, voxel);
+                // Lay the camera photos onto it (falls back to scan colours if there are none).
+                TexturedMesh tm = null;
+                if (views.Count > 0)
+                {
+                    try { tm = Texturer.Build(m, views, 2048, 2048, null, 4); }
+                    catch (Exception e) { Debug.LogException(e); }
+                }
+                return (m, tm);
+            }).ContinueWith(t =>
             {
                 _meshBusy = false;
                 if (t.IsFaulted) { Debug.LogException(t.Exception); return; }
                 _meshBuiltFromCount = input.Count;
-                ApplyMesh(t.Result);
+                ApplyMesh(t.Result.m, t.Result.tm);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        private ScanMesh _lastMesh;
+        private Texture2D _meshTexture;
 
-        private void ApplyMesh(ScanMesh m)
+        private void ApplyMesh(ScanMesh m, TexturedMesh tm)
         {
-            _lastMesh = m;
             if (_meshGo == null)
             {
                 _meshGo = new GameObject("Layer: Mesh");
                 _meshGo.AddComponent<MeshFilter>();
-                _meshGo.AddComponent<MeshRenderer>().material = new Material(HudMenu.Mat()) { color = Color.white };
+                var sh = Resources.Load<Shader>("ScanUnlit");
+                _meshGo.AddComponent<MeshRenderer>().material = sh != null ? new Material(sh) : new Material(HudMenu.Mat()) { color = Color.white };
             }
+            var mesh = tm != null ? TexturedUnityMesh(m, tm) : ColouredUnityMesh(m);
+            var mf = _meshGo.GetComponent<MeshFilter>();
+            if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
+            mf.sharedMesh = mesh;
+
+            var mat = _meshGo.GetComponent<MeshRenderer>().material;
+            if (_meshTexture != null) { Destroy(_meshTexture); _meshTexture = null; }
+            if (tm != null)
+            {
+                _meshTexture = new Texture2D(tm.AtlasSize, tm.AtlasSize, TextureFormat.RGB24, true)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Trilinear,
+                    anisoLevel = 4,
+                };
+                _meshTexture.SetPixelData(tm.Atlas, 0);
+                _meshTexture.Apply(true, true); // build smaller copies for distance, then free the CPU copy
+            }
+            mat.mainTexture = _meshTexture; // null = plain white, so the scan colours show
+            _meshGo.SetActive(_mesh);
+        }
+
+        private static Mesh ColouredUnityMesh(ScanMesh m)
+        {
             var verts = new Vector3[m.VertexCount];
             var cols = new Color32[m.VertexCount];
             for (int i = 0; i < m.VertexCount; i++)
@@ -156,10 +192,39 @@ namespace RoomToRevit
             mesh.colors32 = cols;
             mesh.SetTriangles(m.T, 0);
             mesh.RecalculateBounds();
-            var mf = _meshGo.GetComponent<MeshFilter>();
-            if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
-            mf.sharedMesh = mesh;
-            _meshGo.SetActive(_mesh);
+            return mesh;
+        }
+
+        /// <summary>Each corner needs its own texture spot, so vertices are split where the texture coordinates differ.</summary>
+        private static Mesh TexturedUnityMesh(ScanMesh m, TexturedMesh tm)
+        {
+            var map = new System.Collections.Generic.Dictionary<long, int>();
+            var verts = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var tris = new int[m.T.Count];
+            float inv = 1f / tm.AtlasSize;
+            for (int c = 0; c < m.T.Count; c++)
+            {
+                int vi = m.T[c], ux = tm.UV[2 * c], uy = tm.UV[2 * c + 1];
+                long key = ((long)vi << 28) | ((long)ux << 14) | (long)uy;
+                if (!map.TryGetValue(key, out int id))
+                {
+                    id = verts.Count;
+                    map[key] = id;
+                    verts.Add(new Vector3(m.V[3 * vi], m.V[3 * vi + 1], m.V[3 * vi + 2]));
+                    uvs.Add(new Vector2(ux * inv, uy * inv));
+                }
+                tris[c] = id;
+            }
+            var cols = new Color32[verts.Count];
+            for (int i = 0; i < cols.Length; i++) cols[i] = new Color32(255, 255, 255, 255);
+            var mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.colors32 = cols;
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // ---------- Export ----------
@@ -172,6 +237,7 @@ namespace RoomToRevit
         {
             if (_scan == null || _scan.CellCount == 0) { _sender?.SetStatus("Nothing to export yet. Start a scan first."); return; }
             var input = _scan.Snapshot();
+            var views = _scan.HeadsetViews();
             string dir = Path.Combine(Application.persistentDataPath, "exports");
             Directory.CreateDirectory(dir);
             string name = "scan_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
@@ -181,6 +247,11 @@ namespace RoomToRevit
             {
                 var mesh = SurfaceMesher.Build(input, voxel);
                 WriteObj(Path.Combine(dir, name + "_mesh.obj"), mesh);
+                if (views.Count > 0)
+                {
+                    var tm = Texturer.Build(mesh, views, 4096, 4096, null, 4);
+                    if (tm != null) WriteTexturedObj(dir, name + "_textured", mesh, tm);
+                }
                 WritePly(Path.Combine(dir, name + "_points.ply"), input);
                 return mesh.TriangleCount;
             }).ContinueWith(t =>
@@ -205,6 +276,30 @@ namespace RoomToRevit
                     m.V[3 * i], m.V[3 * i + 1], -m.V[3 * i + 2], m.C[3 * i] / 255f, m.C[3 * i + 1] / 255f, m.C[3 * i + 2] / 255f));
             for (int t = 0; t < m.TriangleCount; t++)
                 w.WriteLine($"f {m.T[3 * t] + 1} {m.T[3 * t + 2] + 1} {m.T[3 * t + 1] + 1}");
+        }
+
+        // OBJ + MTL + JPG with the photo texture (headset-quality photos; the PC version is sharper).
+        private static void WriteTexturedObj(string dir, string name, ScanMesh m, TexturedMesh tm)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            byte[] jpg = ImageConversion.EncodeArrayToJPG(tm.Atlas, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8_SRGB,
+                (uint)tm.AtlasSize, (uint)tm.AtlasSize, 0, 90);
+            File.WriteAllBytes(Path.Combine(dir, name + ".jpg"), jpg);
+            File.WriteAllText(Path.Combine(dir, name + ".mtl"), $"newmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd {name}.jpg\n");
+            using var w = new StreamWriter(Path.Combine(dir, name + ".obj"), false, new UTF8Encoding(false));
+            w.WriteLine("# Room to Revit headset export with photo texture (metres, Y up)");
+            w.WriteLine($"mtllib {name}.mtl");
+            for (int i = 0; i < m.VertexCount; i++)
+                w.WriteLine(string.Format(ci, "v {0:0.####} {1:0.####} {2:0.####}", m.V[3 * i], m.V[3 * i + 1], -m.V[3 * i + 2]));
+            float inv = 1f / tm.AtlasSize;
+            for (int c = 0; c < m.T.Count; c++)
+                w.WriteLine(string.Format(ci, "vt {0:0.######} {1:0.######}", tm.UV[2 * c] * inv, tm.UV[2 * c + 1] * inv));
+            w.WriteLine("usemtl scan");
+            for (int t = 0; t < m.TriangleCount; t++)
+            {
+                int a = 3 * t, b = 3 * t + 1, c = 3 * t + 2; // corner numbers = vt numbers
+                w.WriteLine($"f {m.T[a] + 1}/{a + 1} {m.T[c] + 1}/{c + 1} {m.T[b] + 1}/{b + 1}");
+            }
         }
 
         // PLY points in Revit-style axes (Z up): Unity (x, y, z) -> (x, z, y).

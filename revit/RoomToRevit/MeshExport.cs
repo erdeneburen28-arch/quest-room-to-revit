@@ -1,5 +1,6 @@
 // Saves the scan as files other programs can open.
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -30,6 +31,53 @@ namespace RoomToRevit
             }
             for (int t = 0; t < m.TriangleCount; t++)
                 w.WriteLine($"f {m.T[3 * t] + 1} {m.T[3 * t + 1] + 1} {m.T[3 * t + 2] + 1}");
+        }
+
+        /// <summary>
+        /// OBJ with the real photo texture: writes name.obj, name.mtl and the texture image is
+        /// expected next to them as textureFile. Y-up like WriteObj.
+        /// </summary>
+        public static void WriteTexturedObj(string objPath, ScanMesh m, TexturedMesh tm, string textureFile,
+            Func<float, float, float, (float, float, float)> xf)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            string mtlPath = Path.ChangeExtension(objPath, ".mtl");
+            File.WriteAllText(mtlPath,
+                "# Room to Revit scan texture\nnewmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd " + textureFile + "\n",
+                new UTF8Encoding(false));
+
+            using var w = new StreamWriter(objPath, false, new UTF8Encoding(false));
+            w.WriteLine("# Room to Revit walk-around scan with photo texture (metres, Y up).");
+            w.WriteLine("mtllib " + Path.GetFileName(mtlPath));
+            for (int i = 0; i < m.VertexCount; i++)
+            {
+                var (x, y, z) = xf(m.V[3 * i], m.V[3 * i + 1], m.V[3 * i + 2]);
+                w.Write("v ");
+                w.Write(x.ToString("0.####", ci)); w.Write(' ');
+                w.Write(z.ToString("0.####", ci)); w.Write(' ');
+                w.WriteLine((-y).ToString("0.####", ci));
+            }
+            // Texture coordinates: corners of neighbouring triangles share them, so write each once.
+            var vt = new Dictionary<long, int>();
+            var corner = new int[m.TriangleCount * 3];
+            double inv = 1.0 / tm.AtlasSize;
+            for (int c = 0; c < corner.Length; c++)
+            {
+                int px = tm.UV[2 * c], py = tm.UV[2 * c + 1];
+                long key = ((long)px << 32) | (uint)py;
+                if (!vt.TryGetValue(key, out int id))
+                {
+                    id = vt.Count + 1;
+                    vt[key] = id;
+                    w.Write("vt ");
+                    w.Write((px * inv).ToString("0.######", ci)); w.Write(' ');
+                    w.WriteLine((py * inv).ToString("0.######", ci));
+                }
+                corner[c] = id;
+            }
+            w.WriteLine("usemtl scan");
+            for (int t = 0; t < m.TriangleCount; t++)
+                w.WriteLine($"f {m.T[3 * t] + 1}/{corner[3 * t]} {m.T[3 * t + 1] + 1}/{corner[3 * t + 1]} {m.T[3 * t + 2] + 1}/{corner[3 * t + 2]}");
         }
 
         /// <summary>Binary PLY mesh with vertex colours, Z up (same axes as Revit, metres).</summary>

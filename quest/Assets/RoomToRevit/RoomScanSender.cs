@@ -119,11 +119,16 @@ namespace RoomToRevit
                 float floorY = room.FloorAnchor != null ? room.FloorAnchor.transform.position.y : 0f;
                 var points = new MemoryStream();
                 data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
+                // Camera photos for the texture go after the points.
+                var photos = new MemoryStream();
+                data.keyframes = scan != null && data.scanPoints > 0 ? scan.WritePhotos(photos, floorY) : 0;
                 string line = JsonUtility.ToJson(data, false) + "\n";
                 byte[] head = Encoding.UTF8.GetBytes(line);
                 ms.Write(head, 0, head.Length);
                 points.Position = 0;
                 points.CopyTo(ms);
+                photos.Position = 0;
+                photos.CopyTo(ms);
                 payload = ms.ToArray();
             }
 
@@ -146,7 +151,7 @@ namespace RoomToRevit
 
             _sending = true;
             _statusText = data.scanPoints > 0
-                ? $"Sending room + {data.scanPoints:N0} scan points to Revit..."
+                ? $"Sending room + {data.scanPoints:N0} scan points + {data.keyframes} photos to Revit..."
                 : "Sending to Revit...";
             int walls = data.walls.Length, openings = data.openings.Length, pts = data.scanPoints;
             Task.Run(() =>

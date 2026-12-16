@@ -6,14 +6,20 @@
 // Points are merged into 1.5 cm cells, so looking at the same spot twice doesn't
 // double the data; it averages it.
 //
+// While scanning it also keeps sharp camera photos (with where the camera was looking), so the
+// mesh can be "wallpapered" with the real photos later (see Texturer.cs).
+//
 // Controls: left controller X = start / pause scanning. Left thumbstick click = clear scan.
 // The floating menu (HudMenu) has the same actions.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Meta.XR;
 using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using UnityEngine.Android;
 #endif
@@ -35,6 +41,18 @@ namespace RoomToRevit
         public int maxCells = 1_500_000;
         [Tooltip("How many points the headset preview shows at most.")]
         public int maxPreview = 150_000;
+
+        [Header("Photos for the texture")]
+        [Tooltip("Most camera photos kept for the texture.")]
+        public int maxPhotos = 120;
+        [Tooltip("A new photo needs the camera to have moved this far (metres)...")]
+        public float photoMinMove = 0.30f;
+        [Tooltip("...or turned this much (degrees) from every photo already kept.")]
+        public float photoMinTurn = 20f;
+        [Tooltip("Skip photos while the head turns faster than this (degrees per second): they would be blurry.")]
+        public float photoMaxTurnSpeed = 30f;
+        [Tooltip("The headset's own textured mesh uses photos shrunk by this factor (saves memory).")]
+        public int headsetPhotoShrink = 3;
 
         public bool IsScanning { get; private set; }
         public Renderer PreviewRenderer { get; private set; }
@@ -145,7 +163,157 @@ namespace RoomToRevit
                 }
             }
             if (added > 0) _previewDirty = true;
-            Status = $"Scanning: {_count:N0} points. Look slowly at every surface. X = pause";
+            TryTakePhoto(colors, res, pose);
+            Status = $"Scanning: {_count:N0} points, {PhotoCount} photos. Look slowly at every surface. X = pause";
+        }
+
+        // ---------- Photos for the texture ----------
+
+        /// <summary>One kept camera photo. Camera model: pixel (u, v), v = 0 at the bottom, looks along A + u*B + v*C from O.</summary>
+        public class Photo
+        {
+            public Vector3 O, A, B, C, Forward;
+            public int W, H;
+            public byte[] Thumb;          // 16 x 12 RGB, row 0 = bottom
+            public byte[] Jpeg;           // full photo, for the PC
+            public int SW, SH;
+            public byte[] Small;          // shrunk RGB, row 0 = bottom, for the headset
+            public volatile bool Ready;
+        }
+
+        private readonly List<Photo> _photos = new List<Photo>();
+        private Pose _prevPose;
+        private float _prevPoseTime = -1;
+        private float _lastPhotoTime;
+        private int _encoding;
+
+        public int PhotoCount { get { lock (_photos) { int n = 0; foreach (var p in _photos) if (p.Ready) n++; return n; } } }
+
+        private void TryTakePhoto(NativeArray<Color32> colors, Vector2Int res, Pose pose)
+        {
+            float now = Time.time;
+            float dt = now - _prevPoseTime;
+            Pose prev = _prevPose;
+            _prevPose = pose; _prevPoseTime = now;
+            if (dt <= 0 || dt > 0.5f) return;
+            float turnSpeed = Quaternion.Angle(prev.rotation, pose.rotation) / dt;
+            float moveSpeed = Vector3.Distance(prev.position, pose.position) / dt;
+            if (turnSpeed > photoMaxTurnSpeed || moveSpeed > 0.5f) return; // blurry
+            if (now - _lastPhotoTime < 0.5f || Volatile.Read(ref _encoding) >= 2) return;
+
+            Vector3 f = pose.rotation * Vector3.forward;
+            lock (_photos)
+            {
+                if (_photos.Count >= maxPhotos) return;
+                foreach (var p in _photos)
+                    if (Vector3.Distance(p.O, pose.position) < photoMinMove && Vector3.Angle(p.Forward, f) < photoMinTurn)
+                        return; // nearly the same view as one we have
+            }
+
+            // Pinhole model from three corner rays, scaled to unit depth along the camera's forward.
+            Vector3 Q(float u, float v)
+            {
+                Vector3 d = _camera.ViewportPointToRay(new Vector2(u, v), pose).direction;
+                return d / Vector3.Dot(d, f);
+            }
+            Vector3 q00 = Q(0, 0), q10 = Q(1, 0), q01 = Q(0, 1);
+            int w = res.x, h = res.y;
+            var photo = new Photo
+            {
+                O = pose.position, Forward = f, A = q00, B = q10 - q00, C = q01 - q00,
+                W = w, H = h, Thumb = new byte[16 * 12 * 3],
+            };
+            for (int ty = 0; ty < 12; ty++)
+            for (int tx = 0; tx < 16; tx++)
+            {
+                Color32 c = colors[((ty * h + h / 2) / 12) * w + (tx * w + w / 2) / 16];
+                int o = (ty * 16 + tx) * 3;
+                photo.Thumb[o] = c.r; photo.Thumb[o + 1] = c.g; photo.Thumb[o + 2] = c.b;
+            }
+
+            Color32[] copy = colors.GetSubArray(0, w * h).ToArray(); // managed copy: safe to use off the main thread
+            int shrink = Mathf.Max(1, headsetPhotoShrink);
+            _lastPhotoTime = now;
+            Interlocked.Increment(ref _encoding);
+            lock (_photos) _photos.Add(photo);
+            Task.Run(() =>
+            {
+                try
+                {
+                    photo.Jpeg = ImageConversion.EncodeArrayToJPG(copy, GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 85);
+
+                    int sw = w / shrink, sh = h / shrink;
+                    var small = new byte[sw * sh * 3];
+                    int n = shrink * shrink;
+                    for (int y = 0; y < sh; y++)
+                    for (int x = 0; x < sw; x++)
+                    {
+                        int r = 0, g = 0, b = 0;
+                        for (int yy = 0; yy < shrink; yy++)
+                        {
+                            int row = (y * shrink + yy) * w + x * shrink;
+                            for (int xx = 0; xx < shrink; xx++) { Color32 c = copy[row + xx]; r += c.r; g += c.g; b += c.b; }
+                        }
+                        int o = (y * sw + x) * 3;
+                        small[o] = (byte)(r / n); small[o + 1] = (byte)(g / n); small[o + 2] = (byte)(b / n);
+                    }
+                    photo.SW = sw; photo.SH = sh; photo.Small = small;
+                    photo.Ready = true;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    lock (_photos) _photos.Remove(photo);
+                }
+                finally { Interlocked.Decrement(ref _encoding); }
+            });
+        }
+
+        private List<Photo> ReadyPhotos()
+        {
+            var list = new List<Photo>();
+            lock (_photos) foreach (var p in _photos) if (p.Ready) list.Add(p);
+            return list;
+        }
+
+        /// <summary>The shrunk photos, in Unity coordinates, for texturing on the headset.</summary>
+        public List<TexView> HeadsetViews()
+        {
+            var views = new List<TexView>();
+            foreach (var p in ReadyPhotos())
+            {
+                // The shrunk photo covers w/shrink*shrink pixels; close enough to the full frame.
+                views.Add(new TexView
+                {
+                    O = new[] { p.O.x, p.O.y, p.O.z }, A = new[] { p.A.x, p.A.y, p.A.z },
+                    B = new[] { p.B.x, p.B.y, p.B.z }, C = new[] { p.C.x, p.C.y, p.C.z },
+                    W = p.SW, H = p.SH, Rgb = p.Small,
+                });
+            }
+            return views;
+        }
+
+        /// <summary>
+        /// Writes the photos for the PC, in Revit axes like the points: per photo 12 floats
+        /// (O, A, B, C), width, height, 16x12 RGB thumbnail, JPEG length, JPEG bytes.
+        /// </summary>
+        public int WritePhotos(Stream s, float floorY)
+        {
+            var w = new BinaryWriter(s);
+            int n = 0;
+            foreach (var p in ReadyPhotos())
+            {
+                if (p.Jpeg == null) continue;
+                w.Write(p.O.x); w.Write(p.O.z); w.Write(p.O.y - floorY);
+                foreach (var d in new[] { p.A, p.B, p.C }) { w.Write(d.x); w.Write(d.z); w.Write(d.y); }
+                w.Write(p.W); w.Write(p.H);
+                w.Write(p.Thumb);
+                w.Write(p.Jpeg.Length);
+                w.Write(p.Jpeg);
+                n++;
+            }
+            w.Flush();
+            return n;
         }
 
         private void Add(Vector3 p, Vector3 n, Color32 c)
@@ -189,6 +357,7 @@ namespace RoomToRevit
             Array.Clear(_nrmSum, 0, _nrmSum.Length);
             Array.Clear(_colSum, 0, _colSum.Length);
             Array.Clear(_hits, 0, _hits.Length);
+            lock (_photos) _photos.Clear();
             _previewDirty = true;
             Status = "Scan cleared. Press X to start scanning.";
         }

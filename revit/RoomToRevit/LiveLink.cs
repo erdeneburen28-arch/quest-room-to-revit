@@ -61,7 +61,7 @@ namespace RoomToRevit
                     {
                         room = RoomMessage.Parse(ReadMessage(new BufferedStream(stream, 1 << 16)));
                         LastReceived = DateTime.Now;
-                        reply = $"OK {room.walls.Length} walls, {room.scanPoints} points";
+                        reply = $"OK {room.walls.Length} walls, {room.scanPoints} points, {room.Scan?.Keyframes.Count ?? 0} photos";
                     }
                     catch (Exception e) { reply = "ERR " + e.Message.Replace('\n', ' '); }
                     byte[] bytes = Encoding.UTF8.GetBytes(reply + "\n");
@@ -109,17 +109,35 @@ namespace RoomToRevit
             if (n == 0) return headBytes;
             if (c < 0) throw new EndOfStreamException("Scan points missing.");
 
-            var msg = new byte[headBytes.Length + 1 + (long)n * ScanCloud.BytesPerPoint];
-            Buffer.BlockCopy(headBytes, 0, msg, 0, headBytes.Length);
-            msg[headBytes.Length] = (byte)'\n';
-            int off = headBytes.Length + 1;
-            while (off < msg.Length)
+            var all = new MemoryStream();
+            all.Write(headBytes, 0, headBytes.Length);
+            all.WriteByte((byte)'\n');
+            all.Write(ReadExactly(s, n * ScanCloud.BytesPerPoint, "Scan points cut short."));
+
+            // Camera photos for the texture: fixed header, then the JPEG.
+            int k = Math.Clamp(info.keyframes, 0, Keyframe.MaxKeyframes);
+            for (int i = 0; i < k; i++)
             {
-                int r = s.Read(msg, off, msg.Length - off);
-                if (r <= 0) throw new EndOfStreamException("Scan points cut short.");
+                byte[] head2 = ReadExactly(s, Keyframe.HeaderBytes, "Camera photos cut short.");
+                int len = BitConverter.ToInt32(head2, Keyframe.HeaderBytes - 4);
+                if (len < 0 || len > Keyframe.MaxJpegBytes) throw new InvalidDataException("Bad camera photo size.");
+                all.Write(head2);
+                all.Write(ReadExactly(s, len, "Camera photos cut short."));
+            }
+            return all.ToArray();
+        }
+
+        private static byte[] ReadExactly(Stream s, int count, string error)
+        {
+            var buf = new byte[count];
+            int off = 0;
+            while (off < count)
+            {
+                int r = s.Read(buf, off, count - off);
+                if (r <= 0) throw new EndOfStreamException(error);
                 off += r;
             }
-            return msg;
+            return buf;
         }
 
         private void AnnounceLoop()

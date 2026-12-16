@@ -16,6 +16,7 @@ The headset sends one JSON message per scan, and also saves it as
 | `openings[]` | `id`, `kind` (`door`/`window`), `wallId` (host wall, may be empty), `center {x,y,z}`, `width`, `height` |
 
 | `scanPoints` | Number of walk-around scan points that follow (0 if none) |
+| `keyframes` | Number of camera photos that follow the points (0 if none) |
 
 ## Walk-around scan points (milestone 3)
 
@@ -25,13 +26,22 @@ After the JSON object comes a newline, then `scanPoints` records of 28 bytes eac
 `r, g, b, hits` (colour, and how many samples were merged into the point, max 255).
 Points are pre-merged on the headset into 1.5 cm cells.
 
+## Camera photos (photo texture)
+
+After the points come `keyframes` photos. Each is: 12 floats `O, A, B, C` (same axes as
+the points; the pixel at `(u, v)`, 0..1 with `v = 0` at the bottom of the photo, looks from
+`O` along `A + u*B + v*C`), `int width, height`, a 16 x 12 RGB thumbnail (row 0 = bottom,
+used to check which way up the JPEG is), `int jpegLength`, then the JPEG bytes.
+The PC lays these photos onto the mesh (see `Texturer.cs`).
+
 Files saved on the headset are exactly this message: `.json` without points,
 `.r2rscan` with points. Revit's **Import Scan File** opens both.
 
 ## Files the Revit add-in writes
 
 In `Room2Revit scans` next to the saved Revit project (or in Documents):
-`r2r_scan_*.r2rscan` (raw), `*_mesh.obj` (coloured mesh, Y up), `*_mesh.ply` (Z up),
+`r2r_scan_*.r2rscan` (raw), `*_textured.obj` + `.mtl` + `*_texture.jpg` (mesh with the
+real photo texture, Y up), `*_mesh.obj` (coloured mesh, Y up), `*_mesh.ply` (Z up),
 `*_points.ply` (points with colours and normals) and `*.r2rpc` (the point cloud Revit
 links to; keep it next to the project).
 

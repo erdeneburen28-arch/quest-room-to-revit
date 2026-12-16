@@ -59,5 +59,6 @@ namespace RoomToRevit
         public OpeningData[] openings;
         // Number of scan points that follow the JSON line as binary data (see docs/room-format.md).
         public int scanPoints;
+        public int keyframes; // camera photos after the scan points
     }
 }
