@@ -4,12 +4,23 @@
 //         (positive = in front of the surface, where the headset was looking from).
 // Step 2: Surface Nets: one vertex per voxel cube where the sign changes, and a quad
 //         for every voxel edge that crosses the surface.
-// Units: metres, Revit axes.
+// Units: metres. Works in any axes (Revit or Unity).
+//
+// SHARED FILE: an identical copy lives in quest/Assets/RoomToRevit/SurfaceMesher.cs.
+// Keep both the same.
 using System;
 using System.Collections.Generic;
 
 namespace RoomToRevit
 {
+    /// <summary>Points to mesh: position, normal (facing where they were seen from), colour, sample count.</summary>
+    public class MeshInput
+    {
+        public int Count;
+        public float[] X, Y, Z, NX, NY, NZ;
+        public byte[] R, G, B, Hits;
+    }
+
     public class ScanMesh
     {
         public List<float> V = new List<float>();     // x,y,z per vertex
@@ -27,7 +38,7 @@ namespace RoomToRevit
         private const long Bias = 1 << 20;
         private static long Key(long i, long j, long k) => ((i + Bias) << 42) | ((j + Bias) << 21) | (k + Bias);
 
-        public static ScanMesh Build(ScanCloud s, double voxel)
+        public static ScanMesh Build(MeshInput s, double voxel)
         {
             float v = (float)voxel;
             float trunc = 3f * v;      // how far in front/behind a point votes

@@ -6,14 +6,10 @@ using System.Text;
 
 namespace RoomToRevit
 {
-    public class ScanCloud
+    public class ScanCloud : MeshInput
     {
         public const int BytesPerPoint = 28; // x,y,z,nx,ny,nz float32 + r,g,b,hits bytes
         public const int MaxPoints = 4_000_000;
-
-        public int Count;
-        public float[] X, Y, Z, NX, NY, NZ;
-        public byte[] R, G, B, Hits;
 
         /// <summary>Detailed mesh for the OBJ/PLY export.</summary>
         public ScanMesh ExportMesh;
