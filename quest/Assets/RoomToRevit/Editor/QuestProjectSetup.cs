@@ -261,6 +261,8 @@ namespace RoomToRevit.EditorTools
             pca.CameraPosition = Meta.XR.PassthroughCameraAccess.CameraPositionType.Left;
             pca.RequestedResolution = new Vector2Int(1280, 960);
             sender.AddComponent<RoomToRevit.ScanCapture>();
+            sender.AddComponent<RoomToRevit.LayerView>();
+            sender.AddComponent<RoomToRevit.HudMenu>();
             // ScanCapture asks for the headset camera permission itself, so OVRManager must not
             // also ask at startup. (The manifest entry is set in ConfigureProjectConfig.)
             SetMember(mgr, "requestPassthroughCameraAccessPermissionOnStartup", false);

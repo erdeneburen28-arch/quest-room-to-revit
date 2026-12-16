@@ -40,9 +40,15 @@ namespace RoomToRevit
         private bool _sceneLoaded;
         private ScanCapture _scan;
 
+        public string StatusText => _statusText;
+        public void SetStatus(string s) => _statusText = s;
+        public void SendToRevit() => SendRoom(true);
+        public void SaveOnHeadset() => SendRoom(false);
+
         private void Start()
         {
-            CreateStatusText();
+            // With the floating menu, status shows there instead of a head-locked text.
+            if (FindFirstObjectByType<HudMenu>() == null) CreateStatusText();
             StartDiscovery();
             MRUK.Instance.RegisterSceneLoadedCallback(OnSceneLoaded);
         }
@@ -61,7 +67,7 @@ namespace RoomToRevit
                 _statusText = "No room found.\nRun Space Setup in the headset Settings,\nthen press Y.";
                 return;
             }
-            _statusText = $"Room loaded: {room.WallAnchors.Count} walls.\nA = send to Revit   B = save only   Y = reload";
+            _statusText = $"Room loaded: {room.WallAnchors.Count} walls. Ready to send.";
         }
 
         private void Update()

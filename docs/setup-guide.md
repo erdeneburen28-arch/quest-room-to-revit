@@ -62,7 +62,12 @@ If step 4 fails, copy the red error text and send it.
 2. In Revit, open a project and click **Live Link**. If Windows asks about the firewall,
    allow Revit on **Private networks**.
 3. On the headset, open **RoomToRevitQuest**. The text in front of you should show your PC's name.
-4. Press **A**. The room appears in Revit.
+4. A dark floating menu appears in front of you. Point at it with the controller and pull the
+   **trigger** to press a button. The **≡ menu button** on the left controller brings the menu
+   back in front of you (or hides it). Buttons: Start/Pause scan, Clear scan, Reload room,
+   **Send to Revit**, Save on headset, Export files, and three layer switches:
+   **Revit model** (blue walls, orange doors, cyan windows), **Mesh**, **Point cloud**.
+   Press **Send to Revit** (or **A**). The room appears in Revit.
    - **B** saves a copy on the headset only. **Y** reloads the room after a new Space Setup.
    - **X** starts or pauses the walk-around scan. Look slowly at every wall, the floor, the
      ceiling and furniture, from about 1 to 3 m away. Coloured dots show what is captured.

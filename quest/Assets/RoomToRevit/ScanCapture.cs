@@ -7,6 +7,7 @@
 // double the data; it averages it.
 //
 // Controls: left controller X = start / pause scanning. Left thumbstick click = clear scan.
+// The floating menu (HudMenu) has the same actions.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -36,6 +37,14 @@ namespace RoomToRevit
         public int maxPreview = 150_000;
 
         public bool IsScanning { get; private set; }
+        public Renderer PreviewRenderer { get; private set; }
+
+        public void ToggleScanning()
+        {
+            IsScanning = !IsScanning;
+            if (IsScanning) RequestCameraPermission();
+            else Status = $"Paused: {_count:N0} points. X or menu = resume.";
+        }
         public int CellCount => _count;
         public string Status { get; private set; } = "";
 
@@ -88,10 +97,7 @@ namespace RoomToRevit
         private void Update()
         {
             if (OVRInput.GetDown(OVRInput.Button.Three)) // X
-            {
-                IsScanning = !IsScanning;
-                if (IsScanning) RequestCameraPermission();
-            }
+                ToggleScanning();
             if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick)) // left stick click
                 Clear();
 
@@ -216,6 +222,29 @@ namespace RoomToRevit
             return _count;
         }
 
+        /// <summary>Copy of the merged points in Unity coordinates, for meshing and export.</summary>
+        public MeshInput Snapshot()
+        {
+            int n = _count;
+            var m = new MeshInput
+            {
+                Count = n,
+                X = new float[n], Y = new float[n], Z = new float[n],
+                NX = new float[n], NY = new float[n], NZ = new float[n],
+                R = new byte[n], G = new byte[n], B = new byte[n], Hits = new byte[n],
+            };
+            for (int k = 0; k < n; k++)
+            {
+                float h = _hits[k];
+                Vector3 p = _posSum[k] / h, nr = _nrmSum[k].normalized, c = _colSum[k] / h;
+                m.X[k] = p.x; m.Y[k] = p.y; m.Z[k] = p.z;
+                m.NX[k] = nr.x; m.NY[k] = nr.y; m.NZ[k] = nr.z;
+                m.R[k] = (byte)Mathf.Clamp(c.x, 0, 255); m.G[k] = (byte)Mathf.Clamp(c.y, 0, 255); m.B[k] = (byte)Mathf.Clamp(c.z, 0, 255);
+                m.Hits[k] = (byte)Mathf.Min(_hits[k], 255);
+            }
+            return m;
+        }
+
         // ---------- Preview ----------
 
         private void CreatePreview()
@@ -236,6 +265,7 @@ namespace RoomToRevit
             shape.enabled = false;
 
             var r = go.GetComponent<ParticleSystemRenderer>();
+            PreviewRenderer = r;
             Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit")
                         ?? Shader.Find("Particles/Standard Unlit")
                         ?? Shader.Find("Sprites/Default");
