@@ -3,6 +3,7 @@
 // exactly what goes into the point cloud.
 //   Square colour: green = the headset can measure there, orange = partly, red = nothing
 //   Right stick left / right = smaller / bigger square
+//   Right stick forward / back = more / fewer points (density), shown next to the square
 // The menu button "Scanner gun" switches it off; then Start scan captures everything in view.
 using UnityEngine;
 using Meta.XR;
@@ -31,6 +32,9 @@ namespace RoomToRevit
 
         private EnvironmentRaycastManager _raycaster;
         private LineRenderer _square, _cross;
+        private TextMesh _label;
+        private ScanCapture _scan;
+        private bool _stickWasCentred = true;
         private Vector3 _origin;
         private Quaternion _rot = Quaternion.identity;
 
@@ -39,6 +43,16 @@ namespace RoomToRevit
             Enabled = PlayerPrefs.GetInt(EnabledKey, 1) == 1;
             _square = MakeLine("Scanner square", 5, 0.004f);
             _cross = MakeLine("Scanner centre", 2, 0.003f);
+            var go = new GameObject("Scanner density");
+            _label = go.AddComponent<TextMesh>();
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _label.font = font;
+            _label.fontSize = 64;
+            _label.characterSize = 0.0012f;
+            _label.anchor = TextAnchor.LowerCenter;
+            _label.alignment = TextAlignment.Center;
+            go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+            go.SetActive(false);
         }
 
         public void Toggle()
@@ -73,7 +87,8 @@ namespace RoomToRevit
             var ctrl = OVRInput.Controller.RTouch;
             if (!OVRInput.IsControllerConnected(ctrl)) ctrl = OVRInput.Controller.LTouch;
             Active = Enabled && RoomModel.Mode == ScanMode.PointCloud && rig != null && OVRInput.IsControllerConnected(ctrl);
-            if (!Active) { _square.enabled = _cross.enabled = false; IsFiring = false; return; }
+            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); IsFiring = false; return; }
+            if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
             if (_raycaster == null) _raycaster = FindFirstObjectByType<EnvironmentRaycastManager>();
 
             Transform ts = rig.trackingSpace;
@@ -83,8 +98,18 @@ namespace RoomToRevit
             bool overUi = HudMenu.PointerOverUi;
             if (!overUi)
             {
-                float sx = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl).x;
-                if (Mathf.Abs(sx) > 0.25f) halfAngle = Mathf.Clamp(halfAngle * (1f + sx * 1.2f * Time.deltaTime), minHalfAngle, maxHalfAngle);
+                Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl);
+                if (Mathf.Abs(stick.x) > 0.25f && Mathf.Abs(stick.x) > Mathf.Abs(stick.y))
+                    halfAngle = Mathf.Clamp(halfAngle * (1f + stick.x * 1.2f * Time.deltaTime), minHalfAngle, maxHalfAngle);
+                // Flick forward / back: one density step per flick, with a little buzz.
+                if (_stickWasCentred && Mathf.Abs(stick.y) > 0.7f && Mathf.Abs(stick.y) > Mathf.Abs(stick.x) && _scan != null)
+                {
+                    int before = _scan.Density;
+                    _scan.SetDensity(before + (stick.y > 0 ? 1 : -1));
+                    if (_scan.Density != before) { OVRInput.SetControllerVibration(0.2f, 0.15f, ctrl); Invoke(nameof(StopBuzz), 0.04f); }
+                    _stickWasCentred = false;
+                }
+                if (stick.magnitude < 0.3f) _stickWasCentred = true;
             }
             IsFiring = !overUi && OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, ctrl);
 
@@ -114,6 +139,28 @@ namespace RoomToRevit
             _cross.startColor = _cross.endColor = c;
             _cross.SetPosition(0, _origin);
             _cross.SetPosition(1, centre);
+
+            // Density, written just above the square, facing you.
+            if (_scan != null)
+            {
+                var cam = Camera.main;
+                float top = Mathf.Max(Corners[2].y, Corners[3].y);
+                Vector3 at = new Vector3(centre.x, top + 0.03f, centre.z);
+                if (cam != null) at = Vector3.Lerp(at, cam.transform.position, 0.05f);
+                _label.gameObject.SetActive(true);
+                _label.transform.position = at;
+                if (cam != null) _label.transform.rotation = Quaternion.LookRotation(at - cam.transform.position, Vector3.up);
+                float dist = cam != null ? Vector3.Distance(cam.transform.position, at) : 1f;
+                _label.characterSize = 0.0012f * Mathf.Max(1f, dist);
+                _label.color = c;
+                _label.text = _scan.DensityLabel;
+            }
+        }
+
+        private void StopBuzz()
+        {
+            OVRInput.SetControllerVibration(0, 0, OVRInput.Controller.RTouch);
+            OVRInput.SetControllerVibration(0, 0, OVRInput.Controller.LTouch);
         }
 
         private bool Cast(Ray ray, out Vector3 point)

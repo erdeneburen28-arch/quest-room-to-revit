@@ -147,7 +147,7 @@ namespace RoomToRevit
             y -= 0.095f;
             _pointsGroup = Group("Point options");
             Section(_pointsGroup.transform, "POINTS", y);
-            _densityBtn = Button(_pointsGroup.transform, "Density: Normal", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.CycleDensity());
+            _densityBtn = Button(_pointsGroup.transform, "Normal (1.5 cm)", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.CycleDensity());
             _sizeSlider = Slider(_pointsGroup.transform, (Col(1, 3) + Col(2, 3)) / 2, y - 0.035f, ColW(3) * 2 + 0.01f,
                 0.003f, 0.04f, _scan != null ? _scan.PointSize : 0.015f, v => { if (_scan != null) _scan.PointSize = v; },
                 v => $"Dot size: {v * 1000:0} mm");
@@ -408,7 +408,7 @@ namespace RoomToRevit
                 _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
                 _pinBtn.SetOn(_follow);
             }
-            if (_densityBtn != null && _scan != null) _densityBtn.SetLabel("Density: " + _scan.DensityLabel);
+            if (_densityBtn != null && _scan != null) _densityBtn.SetLabel(_scan.DensityLabel);
             bool gunOn = _gun != null && _gun.Enabled;
             _gunBtn?.SetOn(gunOn);
             if (_scanBtn != null && _scan != null)

@@ -77,7 +77,8 @@ If step 4 fails, copy the red error text and send it.
      **Send to Revit** sends only the model: walls, doors, windows, furniture.
    - **Point cloud**: the right controller is a **scanner gun**. It shows a square on the
      room (green = can measure there, red = can't). Hold the **trigger** and only what is
-     inside the square is captured; right stick left/right makes the square smaller/bigger.
+     inside the square is captured. Right stick left/right makes the square smaller/bigger;
+     flick it forward/back for more/fewer points (Low 2 cm ... Max 0.6 cm, shown above the square).
      Turn **Scanner gun** off in the menu to use **Start scan** instead, which captures
      everything you look at. Scan from about 1 to 3 m away. Coloured dots show what is captured, and sharp
      camera photos are kept for the texture. **Send to Revit** sends only the dots and photos:
