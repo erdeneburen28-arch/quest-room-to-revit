@@ -35,6 +35,7 @@ namespace RoomToRevit
         private EnvironmentRaycastManager _raycaster;
         private LineRenderer _square, _cross;
         private TextMesh _label;
+        private Transform _labelBack;
         private ScanCapture _scan;
         private bool _stickWasCentred = true;
         private Vector3 _origin;
@@ -53,7 +54,20 @@ namespace RoomToRevit
             _label.characterSize = 0.0012f;
             _label.anchor = TextAnchor.LowerCenter;
             _label.alignment = TextAlignment.Center;
-            go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+            var mr = go.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = font.material;
+            mr.sortingOrder = 2;
+            _label.anchor = TextAnchor.MiddleCenter;
+            _label.alignment = TextAlignment.Left;
+            // Dark rounded card behind the numbers, so they read on any background.
+            var back = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Destroy(back.GetComponent<Collider>());
+            back.name = "Scanner readout card";
+            var br = back.GetComponent<Renderer>();
+            br.material = new Material(HudMenu.Mat()) { color = new Color(0.08f, 0.08f, 0.1f, 0.85f) };
+            br.sortingOrder = 1;
+            _labelBack = back.transform;
+            back.SetActive(false);
             go.SetActive(false);
         }
 
@@ -98,7 +112,7 @@ namespace RoomToRevit
         {
             XrPointer.Update();
             Active = Enabled && RoomModel.Mode == ScanMode.PointCloud && XrPointer.Valid;
-            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); IsFiring = false; _haveSurface = false; return; }
+            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); _labelBack.gameObject.SetActive(false); IsFiring = false; _haveSurface = false; return; }
             if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
             if (_raycaster == null) _raycaster = FindFirstObjectByType<EnvironmentRaycastManager>();
 
@@ -195,9 +209,24 @@ namespace RoomToRevit
             _label.characterSize = 0.0009f;
             _label.color = Color.white;
             float spray = SpraySize * 100f;
-            _label.text = (_scan != null ? $"Density  {_scan.DensityLabel}\n" : "")
+            _label.text = (_scan != null ? $"Density   {_scan.DensityLabel}\n" : "")
                         + (_haveSurface ? $"Distance  {_dist:0.00} m\n" : "Distance  --\n")
                         + $"Spray  {spray:0} x {spray:0} cm";
+
+            // Fit the card to the text, a little behind it.
+            var tb = _label.GetComponent<MeshRenderer>().bounds;
+            Vector3 r = _label.transform.right, u = _label.transform.up;
+            float w = 0, h = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = tb.center + Vector3.Scale(tb.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                w = Mathf.Max(w, Mathf.Abs(Vector3.Dot(corner - tb.center, r)));
+                h = Mathf.Max(h, Mathf.Abs(Vector3.Dot(corner - tb.center, u)));
+            }
+            _labelBack.gameObject.SetActive(true);
+            _labelBack.rotation = _label.transform.rotation;
+            _labelBack.position = tb.center + _label.transform.forward * 0.002f;
+            _labelBack.localScale = new Vector3(w * 2 + 0.012f, h * 2 + 0.008f, 1);
         }
 
         private void StopBuzz()
