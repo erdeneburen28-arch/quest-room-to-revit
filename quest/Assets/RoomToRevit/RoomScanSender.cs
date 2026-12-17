@@ -1,11 +1,7 @@
 // Reads the room from Meta's MR Utility Kit and sends it to the Revit add-in on the PC.
 //
-// Controls (right controller):
-//   A  = send the room to Revit (and save a copy on the headset)
-//   B  = save a copy on the headset only
-// Left controller:
-//   Y  = reload the room from the headset (after you redo Space Setup)
-//   X  = start / pause the walk-around scan (see ScanCapture.cs)
+// The Files menu (top right of the menu): Send to Revit, Save on headset, Export files,
+// Import last saved.
 //
 // The PC is found automatically on the same Wi-Fi. If that fails, type the PC's
 // IP address into "Pc Address" in the Inspector.
@@ -70,7 +66,7 @@ namespace RoomToRevit
             // With the floating menu, status shows there instead of a head-locked text.
             if (FindFirstObjectByType<HudMenu>() == null) CreateStatusText();
             StartDiscovery();
-            _statusText = "Build the room in 3D modeling mode: Tap walls, Auto from scan, or Fully automatic.";
+            _statusText = "Build the room in 3D modeling mode: Walls from point cloud, or Tap walls.";
         }
 
         private void OnDestroy()
@@ -92,9 +88,6 @@ namespace RoomToRevit
 
         private void Update()
         {
-            if (OVRInput.GetDown(OVRInput.Button.One)) SendRoom(true);
-            if (OVRInput.GetDown(OVRInput.Button.Two)) SendRoom(false);
-
             string pc = TargetPc();
             string pcLine = string.IsNullOrEmpty(pc)
                 ? "PC: searching... (open Revit and press Start Live Link)"
@@ -112,7 +105,7 @@ namespace RoomToRevit
         {
             if (_sending) return;
             var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
-            bool cloud = RoomModel.Mode == ScanMode.PointCloud;
+            bool cloud = RoomModel.Mode == ScanMode.PointCloud || RoomModel.Mode == ScanMode.Mesh;
             var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
 
             // 3D modeling mode: walls, doors, windows, furniture (with your edits), no dots.
@@ -121,19 +114,20 @@ namespace RoomToRevit
             float floorY = model != null && model.Data != null ? model.FloorY : 0f; // without a room, the tracking floor
             if (data == null)
             {
-                if (!cloud) { _statusText = "No room yet. Build it in 3D modeling mode: Tap walls, Auto from scan, or Fully automatic."; return; }
+                if (!cloud) { _statusText = "No room yet. Build it in 3D modeling mode: Walls from point cloud, or Tap walls."; return; }
                 data = new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
             }
             if (!cloud && (data.walls == null || data.walls.Length == 0))
             {
                 _statusText = model != null && model.SuggestionCount > 0
-                    ? "The walls are still grey guesses: Keep them (EDIT > Keep all) before sending."
-                    : "No walls yet. Build the room: Tap walls, Auto from scan, or Fully automatic.";
+                    ? "The walls are still grey guesses: Keep them (SELECTED > Keep all) before sending."
+                    : "No walls yet. Build the room: Walls from point cloud, or Tap walls.";
                 return;
             }
             data.capturedAt = DateTime.UtcNow.ToString("o");
             data.device = SystemInfo.deviceModel;
             data.mode = cloud ? "pointcloud" : "model";
+            data.headsetFloorY = floorY;
 
             byte[] payload;
             using (var ms = new MemoryStream())
@@ -205,6 +199,74 @@ namespace RoomToRevit
                 }
                 finally { _sending = false; }
             });
+        }
+
+        // ---------- Loading a saved file back ----------
+
+        /// <summary>Files > Import last saved: loads the newest file saved on the headset (model, dots and photos).</summary>
+        public void ImportLastSaved()
+        {
+            string dir = Path.Combine(Application.persistentDataPath, "scans");
+            string newest = null; DateTime when = DateTime.MinValue;
+            if (Directory.Exists(dir))
+                foreach (var f in Directory.GetFiles(dir))
+                {
+                    var t = File.GetLastWriteTime(f);
+                    if (t > when) { when = t; newest = f; }
+                }
+            if (newest == null) { _statusText = "Nothing saved on the headset yet (Files > Save on headset)."; return; }
+            StartCoroutine(Import(newest));
+        }
+
+        private System.Collections.IEnumerator Import(string file)
+        {
+            _statusText = "Loading " + Path.GetFileName(file) + "...";
+            byte[] bytes;
+            try { bytes = File.ReadAllBytes(file); }
+            catch (Exception e) { _statusText = "Couldn't read the file: " + e.Message; yield break; }
+            int nl = Array.IndexOf(bytes, (byte)'\n');
+            if (nl < 0) nl = bytes.Length;
+            RoomData data;
+            try { data = JsonUtility.FromJson<RoomData>(Encoding.UTF8.GetString(bytes, 0, nl)); }
+            catch (Exception e) { _statusText = "Couldn't read the file: " + e.Message; yield break; }
+            if (data == null) { _statusText = "That file is empty."; yield break; }
+            float floorY = data.headsetFloorY;
+            var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
+            if (data.walls != null && data.walls.Length > 0) model?.LoadSaved(data, floorY);
+
+            var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
+            int photos = 0;
+            if (scan != null && data.scanPoints > 0)
+            {
+                scan.Clear();
+                using var r = new BinaryReader(new MemoryStream(bytes, nl + 1, bytes.Length - nl - 1));
+                for (int i = 0; i < data.scanPoints; i++)
+                {
+                    float x = r.ReadSingle(), y = r.ReadSingle(), z = r.ReadSingle();
+                    float nx = r.ReadSingle(), ny = r.ReadSingle(), nz = r.ReadSingle();
+                    byte cr = r.ReadByte(), cg = r.ReadByte(), cb = r.ReadByte(), hits = r.ReadByte();
+                    scan.ImportPoint(new Vector3(x, z + floorY, y), new Vector3(nx, nz, ny), new Color32(cr, cg, cb, 255), hits);
+                }
+                for (int i = 0; i < data.keyframes; i++)
+                {
+                    Vector3 o, a, b, c; int w, h; byte[] thumb, jpeg;
+                    try
+                    {
+                        float ox = r.ReadSingle(), oy = r.ReadSingle(), oz = r.ReadSingle();
+                        o = new Vector3(ox, oz + floorY, oy);
+                        Vector3 Dir() { float dx = r.ReadSingle(), dy = r.ReadSingle(), dz = r.ReadSingle(); return new Vector3(dx, dz, dy); }
+                        a = Dir(); b = Dir(); c = Dir();
+                        w = r.ReadInt32(); h = r.ReadInt32();
+                        thumb = r.ReadBytes(16 * 12 * 3);
+                        jpeg = r.ReadBytes(r.ReadInt32());
+                    }
+                    catch (Exception) { break; }
+                    if (scan.ImportPhoto(o, a, b, c, w, h, thumb, jpeg)) photos++;
+                    _statusText = $"Loading photos {i + 1}/{data.keyframes}...";
+                    yield return null; // one photo per frame, so the headset stays smooth
+                }
+            }
+            _statusText = $"Loaded {Path.GetFileName(file)}: {data.walls?.Length ?? 0} walls, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {photos} photos.";
         }
 
         private static string SaveCopy(byte[] payload, bool hasScan)

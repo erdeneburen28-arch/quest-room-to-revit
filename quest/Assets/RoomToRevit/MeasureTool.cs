@@ -1,14 +1,20 @@
 // Measurement mode: a tape measure in the controller (or your hand).
 //
-// Two states, switched on the menu:
-//   Measure - point at a surface; trigger = first point, trigger again = second point and the
-//             distance appears on the line. A dot follows the laser; it snaps to the ends of
-//             earlier measurements so you can chain them.
-//   Edit    - point at a line or one of its end dots; trigger = select it.
-//             Hold the trigger (or grip) on an end dot and drag to move that end onto another spot.
-//             Menu: Delete, Clear all, Units (m, cm, mm, ft-in).
-// The measurements are their own layer ("Measure" on the LAYERS row), shown in every mode.
+// Three kinds (TYPE row on the menu):
+//   Length - trigger on the first point, trigger on the second: the distance shows on the line.
+//   Area   - trigger on each corner, then on the first corner again to close: m² in the middle.
+//   Volume - like Area for the base, then point at the top (e.g. the ceiling) and pull the
+//            trigger: m³ shows. The shape is drawn as a box-like outline.
+// Two states (A / B on the right controller, or the menu):
+//   Measuring - make new measurements. Grip = cancel the one you are making.
+//   Editing   - point at a line or an end dot; trigger = select. Hold the trigger on a dot and
+//               drag to move that corner. The menu lists every measurement; tap one to select it.
+// X (left controller) = screenshot: a camera photo of the room with the measurements drawn on,
+// saved on the headset next to the exported files.
+// The measurements are their own layer (the eye under "Measure"), shown in every mode.
+using System;
 using System.Collections.Generic;
+using System.IO;
 using Meta.XR;
 using UnityEngine;
 
@@ -17,24 +23,32 @@ namespace RoomToRevit
     public class MeasureTool : MonoBehaviour
     {
         public enum State { Measure, Edit }
+        public enum Kind { Length, Area, Volume }
         public enum Units { Metres, Centimetres, Millimetres, FeetInches }
 
         static readonly Color LineColor = new Color(1f, 0.85f, 0.2f, 1f);
         static readonly Color SelectedColor = new Color(0.25f, 0.6f, 1f, 1f);
         const float SnapDistance = 0.03f;
+        const float CloseDistance = 0.05f;
 
         public State Mode { get; private set; } = State.Measure;
+        public Kind Tool { get; private set; } = Kind.Length;
         public Units Unit { get; private set; } = Units.Centimetres;
         public bool Visible { get; private set; } = true;
         public int Count => _items.Count;
         public bool HasSelection => _selected != null;
+        public int SelectedIndex => _selected == null ? -1 : _items.IndexOf(_selected);
+        public string Status { get; private set; } = "";
 
         private class Item
         {
-            public Vector3 A, B;
+            public Kind K;
+            public List<Vector3> P = new List<Vector3>();
+            public Vector3 Dir = Vector3.up;  // volume: which way the height goes
+            public float H;                   // volume: height
             public GameObject Root;
-            public LineRenderer Line;
-            public Transform DotA, DotB;
+            public readonly List<LineRenderer> Lines = new List<LineRenderer>();
+            public readonly List<Transform> Dots = new List<Transform>();
             public TextMesh Label;
         }
 
@@ -42,11 +56,10 @@ namespace RoomToRevit
         private Transform _root;
         private EnvironmentRaycastManager _raycaster;
         private Transform _cursor;
-        private LineRenderer _preview;
-        private TextMesh _previewLabel;
-        private Vector3? _first;
+        private Item _draft;           // the measurement being made (drawn like a finished one)
+        private bool _draftHeight;     // volume: base closed, now choosing the height
         private Item _selected;
-        private Item _dragItem; private bool _dragEndB;
+        private Item _dragItem; private int _dragIndex;
 
         private void Start()
         {
@@ -54,15 +67,17 @@ namespace RoomToRevit
             Unit = (Units)Mathf.Clamp(PlayerPrefs.GetInt("r2r_units", (int)Units.Centimetres), 0, 3);
             _cursor = Dot(null, 0.012f, LineColor);
             _cursor.gameObject.SetActive(false);
-            _preview = NewLine(null, LineColor);
-            _preview.enabled = false;
-            _previewLabel = NewLabel(null);
-            _previewLabel.gameObject.SetActive(false);
+        }
+
+        private void Update()
+        {
+            if (RoomModel.Mode == ScanMode.Measure && OVRInput.GetDown(OVRInput.RawButton.X)) TakeScreenshot();
         }
 
         // ---------- Menu actions ----------
 
-        public void SetState(State s) { Mode = s; _first = null; Select(null); }
+        public void SetState(State s) { Mode = s; CancelDraft(); Select(null); }
+        public void SetTool(Kind k) { Tool = k; Mode = State.Measure; CancelDraft(); Select(null); }
         public void CycleUnits()
         {
             Unit = (Units)(((int)Unit + 1) % 4);
@@ -82,25 +97,55 @@ namespace RoomToRevit
         {
             foreach (var it in _items) Destroy(it.Root);
             _items.Clear();
-            _selected = null; _first = null;
+            _selected = null;
+            CancelDraft();
+        }
+
+        /// <summary>The measurement list on the menu: "Length  2.31 m".</summary>
+        public string Line(int i)
+        {
+            if (i < 0 || i >= _items.Count) return "";
+            var it = _items[i];
+            return $"{i + 1}.  {it.K}   {Value(it)}";
+        }
+
+        public void SelectIndex(int i)
+        {
+            if (i < 0 || i >= _items.Count) return;
+            Mode = State.Edit;
+            CancelDraft();
+            Select(_items[i] == _selected ? null : _items[i]);
         }
 
         public string Describe()
         {
             if (Mode == State.Measure)
-                return _first == null ? "Point at a spot and pull the trigger for the first point." : "Pull the trigger on the second point.";
-            return _selected == null ? "Point at a measurement and pull the trigger to select it."
-                : $"Selected: {Format(Vector3.Distance(_selected.A, _selected.B))}. Drag an end dot to move it, or Delete.";
+            {
+                if (_draft == null)
+                    return Tool == Kind.Length ? "Length: pull the trigger on the first point."
+                         : Tool == Kind.Area ? "Area: pull the trigger on each corner, then on the first corner to close."
+                         : "Volume: tap the corners of the base, close it on the first corner, then tap the top.";
+                if (_draftHeight) return "Now point at the top (e.g. the ceiling) and pull the trigger.";
+                if (Tool == Kind.Length) return "Pull the trigger on the second point.  Grip: cancel.";
+                return $"{_draft.P.Count} corner(s). Tap the first corner to close.  Grip: cancel.";
+            }
+            return _selected == null ? "Point at a measurement (or tap it in the list) to select it."
+                : $"Selected: {_selected.K} {Value(_selected)}. Drag a dot to move it, or Delete.";
         }
 
-        /// <summary>Hides the cursor and preview when the mode is left.</summary>
+        /// <summary>Hides the cursor and drops a half-made measurement when the mode is left.</summary>
         public void Leave()
         {
-            _first = null;
+            CancelDraft();
             _dragItem = null;
-            _cursor.gameObject.SetActive(false);
-            _preview.enabled = false;
-            _previewLabel.gameObject.SetActive(false);
+            if (_cursor != null) _cursor.gameObject.SetActive(false);
+        }
+
+        private void CancelDraft()
+        {
+            if (_draft != null) Destroy(_draft.Root);
+            _draft = null;
+            _draftHeight = false;
         }
 
         // ---------- Pointer (called by the menu in measurement mode) ----------
@@ -116,7 +161,7 @@ namespace RoomToRevit
                 if (!(XrPointer.Trigger || XrPointer.Grip)) { _dragItem = null; return null; }
                 if (Surface(ray, out Vector3 p))
                 {
-                    if (_dragEndB) _dragItem.B = p; else _dragItem.A = p;
+                    _dragItem.P[_dragIndex] = p;
                     Refresh(_dragItem);
                     return Vector3.Distance(ray.origin, p);
                 }
@@ -125,59 +170,218 @@ namespace RoomToRevit
 
             if (overUi) { _cursor.gameObject.SetActive(false); return null; }
 
-            if (Mode == State.Measure)
-            {
-                bool hit = Surface(ray, out Vector3 p);
-                if (hit) p = Snap(p);
-                _cursor.gameObject.SetActive(hit);
-                if (hit) _cursor.position = p;
-
-                if (_first.HasValue && hit)
-                {
-                    _preview.enabled = true;
-                    _preview.SetPosition(0, _first.Value);
-                    _preview.SetPosition(1, p);
-                    _previewLabel.gameObject.SetActive(true);
-                    _previewLabel.text = Format(Vector3.Distance(_first.Value, p));
-                    _previewLabel.transform.position = (_first.Value + p) / 2 + Vector3.up * 0.02f;
-                }
-                else { _preview.enabled = false; _previewLabel.gameObject.SetActive(false); }
-
-                if (hit && XrPointer.TriggerDown)
-                {
-                    XrPointer.Buzz();
-                    if (!_first.HasValue) _first = p;
-                    else
-                    {
-                        if (Vector3.Distance(_first.Value, p) > 0.005f) Add(_first.Value, p);
-                        _first = null;
-                        _preview.enabled = false; _previewLabel.gameObject.SetActive(false);
-                    }
-                }
-                if (XrPointer.GripDown) _first = null; // grip cancels a half-done measurement
-                return hit ? Vector3.Distance(ray.origin, p) : (float?)null;
-            }
+            if (Mode == State.Measure) return MeasurePointer(ray);
 
             // Edit
             _cursor.gameObject.SetActive(false);
-            Item near = null; bool endB = false; bool onEnd = false; float best = float.MaxValue; float hitDist = 0;
+            Item near = null; int nearDot = -1; float best = float.MaxValue; float hitDist = 0;
             foreach (var it in _items)
             {
-                foreach (var (pt, isB) in new[] { (it.A, false), (it.B, true) })
+                for (int i = 0; i < it.P.Count; i++)
                 {
-                    float d = DistanceToRay(ray, pt, out float t);
-                    if (d < 0.04f && t > 0 && d < best) { best = d; near = it; endB = isB; onEnd = true; hitDist = t; }
+                    float d = DistanceToRay(ray, it.P[i], out float t);
+                    if (d < 0.04f && t > 0 && d < best) { best = d; near = it; nearDot = i; hitDist = t; }
                 }
-                float dl = DistanceRaySegment(ray, it.A, it.B, out float tl);
-                if (dl < 0.025f && tl > 0 && dl < best && !onEnd) { best = dl; near = it; hitDist = tl; }
+                if (nearDot >= 0) continue;
+                foreach (var (a, b) in Segments(it))
+                {
+                    float dl = DistanceRaySegment(ray, a, b, out float tl);
+                    if (dl < 0.025f && tl > 0 && dl < best) { best = dl; near = it; hitDist = tl; }
+                }
             }
             if (XrPointer.TriggerDown || XrPointer.GripDown)
             {
                 XrPointer.Buzz();
                 Select(near);
-                if (near != null && onEnd) { _dragItem = near; _dragEndB = endB; }
+                if (near != null && nearDot >= 0) { _dragItem = near; _dragIndex = nearDot; }
             }
             return near != null ? hitDist : (float?)null;
+        }
+
+        private float? MeasurePointer(Ray ray)
+        {
+            bool hit = Surface(ray, out Vector3 p);
+            bool closing = false;
+            if (hit)
+            {
+                p = Snap(p);
+                if (_draft != null && !_draftHeight && Tool != Kind.Length && _draft.P.Count >= 3 && Vector3.Distance(p, _draft.P[0]) < CloseDistance)
+                { p = _draft.P[0]; closing = true; }
+            }
+            _cursor.gameObject.SetActive(hit);
+            if (hit) { _cursor.position = p; _cursor.localScale = Vector3.one * (closing ? 0.024f : 0.012f); }
+
+            // Live preview: the draft plus the cursor.
+            if (_draft != null && hit)
+            {
+                if (_draftHeight) { _draft.H = Vector3.Dot(p - _draft.P[0], _draft.Dir); }
+                Refresh(_draft, closing || _draftHeight ? (Vector3?)null : p);
+            }
+
+            if (hit && XrPointer.TriggerDown)
+            {
+                XrPointer.Buzz();
+                Tap(p, closing);
+            }
+            if (XrPointer.GripDown && _draft != null) { CancelDraft(); XrPointer.Buzz(0.15f); }
+            return hit ? Vector3.Distance(ray.origin, p) : (float?)null;
+        }
+
+        private void Tap(Vector3 p, bool closing)
+        {
+            if (_draft == null)
+            {
+                _draft = NewItem(Tool);
+                _draft.P.Add(p);
+                Refresh(_draft, p);
+                return;
+            }
+            if (_draftHeight)
+            {
+                _draft.H = Vector3.Dot(p - _draft.P[0], _draft.Dir);
+                if (Mathf.Abs(_draft.H) < 0.01f) return;
+                Finish();
+                return;
+            }
+            if (Tool == Kind.Length)
+            {
+                if (Vector3.Distance(_draft.P[0], p) < 0.005f) return;
+                _draft.P.Add(p);
+                Finish();
+                return;
+            }
+            if (closing)
+            {
+                if (Tool == Kind.Area) { Finish(); return; }
+                // Volume: height goes straight up for a floor-like base, otherwise out of the base.
+                Vector3 n = Normal(_draft.P);
+                _draft.Dir = Mathf.Abs(n.y) > 0.7f ? Vector3.up : n;
+                _draftHeight = true;
+                return;
+            }
+            if (Vector3.Distance(_draft.P[_draft.P.Count - 1], p) < 0.005f) return;
+            _draft.P.Add(p);
+        }
+
+        private void Finish()
+        {
+            _items.Add(_draft);
+            Refresh(_draft);
+            _draft = null;
+            _draftHeight = false;
+        }
+
+        // ---------- Values ----------
+
+        private static Vector3 Normal(List<Vector3> pts)
+        {
+            Vector3 n = Vector3.zero;
+            for (int i = 0; i < pts.Count; i++) n += Vector3.Cross(pts[i], pts[(i + 1) % pts.Count]);
+            return n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up;
+        }
+
+        private static float Area(List<Vector3> pts)
+        {
+            Vector3 n = Vector3.zero;
+            for (int i = 0; i < pts.Count; i++) n += Vector3.Cross(pts[i], pts[(i + 1) % pts.Count]);
+            return n.magnitude / 2f;
+        }
+
+        /// <summary>Base area seen along the height direction, times the height.</summary>
+        private static float Volume(Item it)
+        {
+            Vector3 n = Vector3.zero;
+            for (int i = 0; i < it.P.Count; i++) n += Vector3.Cross(it.P[i], it.P[(i + 1) % it.P.Count]);
+            return Mathf.Abs(Vector3.Dot(n, it.Dir)) / 2f * Mathf.Abs(it.H);
+        }
+
+        private string Value(Item it)
+        {
+            switch (it.K)
+            {
+                case Kind.Length: return it.P.Count >= 2 ? Format(Vector3.Distance(it.P[0], it.P[1])) : "";
+                case Kind.Area: return FormatArea(Area(it.P));
+                default: return FormatVolume(Volume(it));
+            }
+        }
+
+        // ---------- Drawing ----------
+
+        private IEnumerable<(Vector3, Vector3)> Segments(Item it, Vector3? cursor = null, bool closed = true)
+        {
+            var pts = new List<Vector3>(it.P);
+            if (cursor.HasValue) pts.Add(cursor.Value);
+            for (int i = 0; i + 1 < pts.Count; i++) yield return (pts[i], pts[i + 1]);
+            if (it.K == Kind.Length || pts.Count < 3 || !closed) yield break;
+            yield return (pts[pts.Count - 1], pts[0]);
+            if (it.K == Kind.Volume && Mathf.Abs(it.H) > 0.001f)
+            {
+                Vector3 up = it.Dir * it.H;
+                for (int i = 0; i < it.P.Count; i++)
+                {
+                    yield return (it.P[i] + up, it.P[(i + 1) % it.P.Count] + up);
+                    yield return (it.P[i], it.P[i] + up);
+                }
+            }
+        }
+
+        private Item NewItem(Kind k)
+        {
+            var it = new Item { K = k, Root = new GameObject("Measurement " + k) };
+            it.Root.transform.SetParent(_root, false);
+            it.Label = NewLabel(it.Root.transform);
+            return it;
+        }
+
+        /// <summary>Redraws a measurement; cursor = the moving end while it is being made.</summary>
+        private void Refresh(Item it, Vector3? cursor = null)
+        {
+            Color c = it == _selected ? SelectedColor : LineColor;
+            bool making = it == _draft;
+            var segs = new List<(Vector3, Vector3)>(Segments(it, cursor, !making || _draftHeight));
+            while (it.Lines.Count < segs.Count) it.Lines.Add(NewLine(it.Root.transform, c));
+            for (int i = 0; i < it.Lines.Count; i++)
+            {
+                var lr = it.Lines[i];
+                lr.enabled = i < segs.Count;
+                if (!lr.enabled) continue;
+                lr.SetPosition(0, segs[i].Item1); lr.SetPosition(1, segs[i].Item2);
+                lr.startColor = lr.endColor = c;
+            }
+            while (it.Dots.Count < it.P.Count) it.Dots.Add(Dot(it.Root.transform, 0.012f, c));
+            for (int i = 0; i < it.Dots.Count; i++)
+            {
+                it.Dots[i].gameObject.SetActive(i < it.P.Count);
+                if (i >= it.P.Count) continue;
+                it.Dots[i].position = it.P[i];
+                it.Dots[i].GetComponent<Renderer>().material.color = c;
+            }
+
+            // The number: on the line for a length, in the middle of the shape otherwise.
+            Vector3 mid = Vector3.zero;
+            var pts = new List<Vector3>(it.P);
+            if (cursor.HasValue) pts.Add(cursor.Value);
+            foreach (var p in pts) mid += p;
+            mid /= Mathf.Max(1, pts.Count);
+            string text;
+            if (it.K == Kind.Length) text = pts.Count >= 2 ? Format(Vector3.Distance(pts[0], pts[1])) : "";
+            else if (it.K == Kind.Area || (making && !_draftHeight)) text = pts.Count >= 3 ? FormatArea(Area(pts)) : "";
+            else
+            {
+                text = FormatVolume(Volume(it)) + $"\n{FormatArea(Mathf.Abs(Vector3.Dot(Normal(it.P), it.Dir)) * Area(it.P))} x {Format(Mathf.Abs(it.H))}";
+                mid += it.Dir * it.H / 2;
+            }
+            it.Label.text = text;
+            it.Label.color = c;
+            it.Label.transform.position = mid + Vector3.up * 0.02f;
+        }
+
+        private void Select(Item it)
+        {
+            var old = _selected;
+            _selected = it;
+            if (old != null && _items.Contains(old)) Refresh(old);
+            if (it != null) Refresh(it);
         }
 
         // ---------- Helpers ----------
@@ -196,10 +400,8 @@ namespace RoomToRevit
         private Vector3 Snap(Vector3 p)
         {
             foreach (var it in _items)
-            {
-                if (Vector3.Distance(p, it.A) < SnapDistance) return it.A;
-                if (Vector3.Distance(p, it.B) < SnapDistance) return it.B;
-            }
+                foreach (var q in it.P)
+                    if (Vector3.Distance(p, q) < SnapDistance) return q;
             return p;
         }
 
@@ -220,39 +422,6 @@ namespace RoomToRevit
             return Vector3.Distance(r.origin + u * tRay, a + v * s);
         }
 
-        private void Add(Vector3 a, Vector3 b)
-        {
-            var it = new Item { A = a, B = b, Root = new GameObject("Measurement") };
-            it.Root.transform.SetParent(_root, false);
-            it.Line = NewLine(it.Root.transform, LineColor);
-            it.DotA = Dot(it.Root.transform, 0.012f, LineColor);
-            it.DotB = Dot(it.Root.transform, 0.012f, LineColor);
-            it.Label = NewLabel(it.Root.transform);
-            _items.Add(it);
-            Refresh(it);
-        }
-
-        private void Refresh(Item it)
-        {
-            Color c = it == _selected ? SelectedColor : LineColor;
-            it.Line.SetPosition(0, it.A); it.Line.SetPosition(1, it.B);
-            it.Line.startColor = it.Line.endColor = c;
-            it.DotA.position = it.A; it.DotB.position = it.B;
-            it.DotA.GetComponent<Renderer>().material.color = c;
-            it.DotB.GetComponent<Renderer>().material.color = c;
-            it.Label.text = Format(Vector3.Distance(it.A, it.B));
-            it.Label.color = c;
-            it.Label.transform.position = (it.A + it.B) / 2 + Vector3.up * 0.02f;
-        }
-
-        private void Select(Item it)
-        {
-            var old = _selected;
-            _selected = it;
-            if (old != null) Refresh(old);
-            if (it != null) Refresh(it);
-        }
-
         public string Format(float metres)
         {
             switch (Unit)
@@ -268,6 +437,9 @@ namespace RoomToRevit
                 default: return $"{metres * 100:0.0} cm";
             }
         }
+
+        public string FormatArea(float m2) => Unit == Units.FeetInches ? $"{m2 * 10.7639f:0.0} ft²" : $"{m2:0.00} m²";
+        public string FormatVolume(float m3) => Unit == Units.FeetInches ? $"{m3 * 35.3147f:0.0} ft³" : $"{m3:0.00} m³";
 
         private static LineRenderer NewLine(Transform parent, Color c)
         {
@@ -293,7 +465,7 @@ namespace RoomToRevit
 
         private static TextMesh NewLabel(Transform parent)
         {
-            var go = new GameObject("Distance");
+            var go = new GameObject("Value");
             if (parent != null) go.transform.SetParent(parent, false);
             var t = go.AddComponent<TextMesh>();
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -321,7 +493,87 @@ namespace RoomToRevit
                 t.characterSize = 0.0015f * Mathf.Max(1f, Vector3.Distance(cam.transform.position, t.transform.position));
             }
             foreach (var it in _items) Face(it.Label);
-            Face(_previewLabel);
+            if (_draft != null) Face(_draft.Label);
+        }
+
+        // ---------- Screenshot ----------
+
+        /// <summary>
+        /// A photo from the headset camera with the measurements drawn on top, saved as a JPG in
+        /// the headset's exports folder (with the exported files). Returns the file, or null.
+        /// </summary>
+        public string TakeScreenshot()
+        {
+            var scan = FindFirstObjectByType<ScanCapture>();
+            var pc = scan != null ? scan.PassthroughCam : null;
+            if (pc == null || !pc.IsPlaying) { Status = "Screenshot needs the camera: allow camera access, then try again."; return null; }
+            var colors = pc.GetColors();
+            Vector2Int res = pc.CurrentResolution;
+            if (!colors.IsCreated || colors.Length < res.x * res.y) { Status = "Camera not ready yet, try again."; return null; }
+            Pose pose = pc.GetCameraPose();
+
+            Texture2D bg = null, outTex = null; RenderTexture rt = null; GameObject camGo = null;
+            var hidden = new List<GameObject>();
+            try
+            {
+                bg = new Texture2D(res.x, res.y, TextureFormat.RGBA32, false);
+                bg.SetPixelData(colors.GetSubArray(0, res.x * res.y), 0);
+                bg.Apply(false);
+
+                camGo = new GameObject("Screenshot camera");
+                camGo.transform.SetPositionAndRotation(pose.position, pose.rotation);
+                var cam = camGo.AddComponent<Camera>();
+                cam.enabled = false;
+                cam.stereoTargetEye = StereoTargetEyeMask.None;
+                cam.clearFlags = CameraClearFlags.Depth;
+                // Match the headset camera's view exactly, from its corner rays.
+                Quaternion inv = Quaternion.Inverse(pose.rotation);
+                Vector3 d0 = inv * pc.ViewportPointToRay(new Vector2(0, 0), pose).direction;
+                Vector3 d1 = inv * pc.ViewportPointToRay(new Vector2(1, 1), pose).direction;
+                const float n = 0.05f, f = 50f;
+                cam.nearClipPlane = n; cam.farClipPlane = f;
+                cam.projectionMatrix = Matrix4x4.Frustum(d0.x / d0.z * n, d1.x / d1.z * n, d0.y / d0.z * n, d1.y / d1.z * n, n, f);
+
+                rt = new RenderTexture(res.x, res.y, 24, RenderTextureFormat.ARGB32);
+                Graphics.Blit(bg, rt);
+                cam.targetTexture = rt;
+                // Leave the menu, laser and tags out of the picture.
+                foreach (var name in new[] { "Room2Revit Menu", "Room2Revit Laser", "Controller tags" })
+                {
+                    var g = GameObject.Find(name);
+                    if (g != null && g.activeSelf) { g.SetActive(false); hidden.Add(g); }
+                }
+                if (_cursor != null && _cursor.gameObject.activeSelf) { _cursor.gameObject.SetActive(false); hidden.Add(_cursor.gameObject); }
+                cam.Render();
+
+                var prev = RenderTexture.active;
+                RenderTexture.active = rt;
+                outTex = new Texture2D(res.x, res.y, TextureFormat.RGB24, false);
+                outTex.ReadPixels(new Rect(0, 0, res.x, res.y), 0, 0);
+                outTex.Apply(false);
+                RenderTexture.active = prev;
+
+                string dir = Path.Combine(Application.persistentDataPath, "exports");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, "measure_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".jpg");
+                File.WriteAllBytes(file, outTex.EncodeToJPG(92));
+                Status = "Screenshot saved: " + Path.GetFileName(file);
+                XrPointer.Buzz(0.5f);
+                return file;
+            }
+            catch (Exception e)
+            {
+                Status = "Screenshot failed: " + e.Message;
+                return null;
+            }
+            finally
+            {
+                foreach (var g in hidden) g.SetActive(true);
+                if (camGo != null) Destroy(camGo);
+                if (rt != null) { rt.Release(); Destroy(rt); }
+                if (bg != null) Destroy(bg);
+                if (outTex != null) Destroy(outTex);
+            }
         }
     }
 }

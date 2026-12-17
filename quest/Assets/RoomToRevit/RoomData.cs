@@ -77,5 +77,6 @@ namespace RoomToRevit
         // Number of scan points that follow the JSON line as binary data (see docs/room-format.md).
         public int scanPoints;
         public int keyframes; // camera photos after the scan points
+        public float headsetFloorY; // headset only: floor height in the headset's own space (for loading a saved file back)
     }
 }

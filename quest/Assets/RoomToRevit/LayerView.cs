@@ -1,6 +1,6 @@
 // The three layers you can switch on and off in the headset, drawn over your real room:
 //   Revit model  - walls, doors, windows and furniture (drawn and edited by ModelEditor)
-//   Mesh         - surface built on the headset from the walk-around scan, wearing the camera photos
+//   Mesh         - surface laid on the dots, wearing the camera photos (MeshLayer; only where you mesh)
 //   Point cloud  - the coloured dots of the walk-around scan
 // Also writes the export files (OBJ mesh, PLY points, raw scan) to the headset storage.
 using System;
@@ -18,19 +18,20 @@ namespace RoomToRevit
     {
         public enum Layer { Model, Mesh, PointCloud }
 
-        [Tooltip("Mesh detail on the headset, in metres. Smaller = finer but slower.")]
-        public float meshVoxel = 0.03f;
-
-        private bool _model, _mesh, _cloud = true;
+        private bool _model, _cloud = true;
         private ModelEditor _editor;
-        private GameObject _meshGo;
-        private int _meshBuiltFromCount = -1;
-        private volatile bool _meshBusy;
         private ScanCapture _scan;
         private RoomScanSender _sender;
+        private MeshLayer _meshLayer;
 
-        public bool MeshBusy => _meshBusy;
-        public bool IsOn(Layer l) => l == Layer.Model ? _model : l == Layer.Mesh ? _mesh : _cloud;
+        private MeshLayer MeshL => _meshLayer != null ? _meshLayer : (_meshLayer = FindFirstObjectByType<MeshLayer>());
+        public bool MeshBusy => MeshL != null && MeshL.Building > 0;
+        public bool IsOn(Layer l) => l == Layer.Model ? _model : l == Layer.Mesh ? (MeshL != null && MeshL.Visible) : _cloud;
+
+        private void Awake()
+        {
+            if (FindFirstObjectByType<MeshLayer>() == null) gameObject.AddComponent<MeshLayer>();
+        }
 
         private void Start()
         {
@@ -51,140 +52,17 @@ namespace RoomToRevit
         {
             switch (l)
             {
-                case Layer.Model:
-                    SetModel(!_model);
-                    break;
-                case Layer.Mesh:
-                    _mesh = !_mesh;
-                    if (_mesh) RebuildMeshIfNeeded();
-                    if (_meshGo != null) _meshGo.SetActive(_mesh);
-                    break;
-                case Layer.PointCloud:
-                    _cloud = !_cloud;
-                    break;
+                case Layer.Model: SetModel(!_model); break;
+                case Layer.Mesh: MeshL?.SetVisible(!MeshL.Visible); break; // only shows or hides: mesh is never built by itself
+                case Layer.PointCloud: _cloud = !_cloud; break;
             }
         }
+
+        public void SetPointCloud(bool on) => _cloud = on;
 
         private void Update()
         {
             if (_scan != null && _scan.PreviewRenderer != null) _scan.PreviewRenderer.enabled = _cloud;
-            // While the mesh layer is on, refresh it now and then as the scan grows.
-            if (_mesh && !_meshBusy && _scan != null && _scan.CellCount > _meshBuiltFromCount * 1.15f + 2000)
-                RebuildMeshIfNeeded();
-        }
-
-        // ---------- Mesh layer ----------
-
-        public void RebuildMeshIfNeeded()
-        {
-            if (_meshBusy || _scan == null) return;
-            if (_scan.CellCount < 200) return;
-            if (_scan.CellCount == _meshBuiltFromCount && _meshGo != null) return;
-
-            _meshBusy = true;
-            var input = _scan.Snapshot();
-            var views = _scan.HeadsetViews();
-            float voxel = meshVoxel;
-            Task.Run<(ScanMesh m, TexturedMesh tm)>(() =>
-            {
-                var m = SurfaceMesher.Build(input, voxel);
-                // Lay the camera photos onto it (falls back to scan colours if there are none).
-                TexturedMesh tm = null;
-                if (views.Count > 0)
-                {
-                    try { tm = Texturer.Build(m, views, 2048, 2048, null, 4); }
-                    catch (Exception e) { Debug.LogException(e); }
-                }
-                return (m, tm);
-            }).ContinueWith(t =>
-            {
-                _meshBusy = false;
-                if (t.IsFaulted) { Debug.LogException(t.Exception); return; }
-                _meshBuiltFromCount = input.Count;
-                ApplyMesh(t.Result.m, t.Result.tm);
-            }, TaskScheduler.FromCurrentSynchronizationContext());
-        }
-
-        private Texture2D _meshTexture;
-
-        private void ApplyMesh(ScanMesh m, TexturedMesh tm)
-        {
-            if (_meshGo == null)
-            {
-                _meshGo = new GameObject("Layer: Mesh");
-                _meshGo.AddComponent<MeshFilter>();
-                var sh = Resources.Load<Shader>("ScanUnlit");
-                _meshGo.AddComponent<MeshRenderer>().material = sh != null ? new Material(sh) : new Material(HudMenu.Mat()) { color = Color.white };
-            }
-            var mesh = tm != null ? TexturedUnityMesh(m, tm) : ColouredUnityMesh(m);
-            var mf = _meshGo.GetComponent<MeshFilter>();
-            if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
-            mf.sharedMesh = mesh;
-
-            var mat = _meshGo.GetComponent<MeshRenderer>().material;
-            if (_meshTexture != null) { Destroy(_meshTexture); _meshTexture = null; }
-            if (tm != null)
-            {
-                _meshTexture = new Texture2D(tm.AtlasSize, tm.AtlasSize, TextureFormat.RGB24, true)
-                {
-                    wrapMode = TextureWrapMode.Clamp,
-                    filterMode = FilterMode.Trilinear,
-                    anisoLevel = 4,
-                };
-                _meshTexture.SetPixelData(tm.Atlas, 0);
-                _meshTexture.Apply(true, true); // build smaller copies for distance, then free the CPU copy
-            }
-            mat.mainTexture = _meshTexture; // null = plain white, so the scan colours show
-            _meshGo.SetActive(_mesh);
-        }
-
-        private static Mesh ColouredUnityMesh(ScanMesh m)
-        {
-            var verts = new Vector3[m.VertexCount];
-            var cols = new Color32[m.VertexCount];
-            for (int i = 0; i < m.VertexCount; i++)
-            {
-                verts[i] = new Vector3(m.V[3 * i], m.V[3 * i + 1], m.V[3 * i + 2]);
-                cols[i] = new Color32(m.C[3 * i], m.C[3 * i + 1], m.C[3 * i + 2], 255);
-            }
-            var mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
-            mesh.vertices = verts;
-            mesh.colors32 = cols;
-            mesh.SetTriangles(m.T, 0);
-            mesh.RecalculateBounds();
-            return mesh;
-        }
-
-        /// <summary>Each corner needs its own texture spot, so vertices are split where the texture coordinates differ.</summary>
-        private static Mesh TexturedUnityMesh(ScanMesh m, TexturedMesh tm)
-        {
-            var map = new System.Collections.Generic.Dictionary<long, int>();
-            var verts = new System.Collections.Generic.List<Vector3>();
-            var uvs = new System.Collections.Generic.List<Vector2>();
-            var tris = new int[m.T.Count];
-            float inv = 1f / tm.AtlasSize;
-            for (int c = 0; c < m.T.Count; c++)
-            {
-                int vi = m.T[c], ux = tm.UV[2 * c], uy = tm.UV[2 * c + 1];
-                long key = ((long)vi << 28) | ((long)ux << 14) | (long)uy;
-                if (!map.TryGetValue(key, out int id))
-                {
-                    id = verts.Count;
-                    map[key] = id;
-                    verts.Add(new Vector3(m.V[3 * vi], m.V[3 * vi + 1], m.V[3 * vi + 2]));
-                    uvs.Add(new Vector2(ux * inv, uy * inv));
-                }
-                tris[c] = id;
-            }
-            var cols = new Color32[verts.Count];
-            for (int i = 0; i < cols.Length; i++) cols[i] = new Color32(255, 255, 255, 255);
-            var mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
-            mesh.SetVertices(verts);
-            mesh.SetUVs(0, uvs);
-            mesh.colors32 = cols;
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateBounds();
-            return mesh;
         }
 
         // ---------- Export ----------

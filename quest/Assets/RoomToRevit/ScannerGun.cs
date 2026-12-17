@@ -18,7 +18,8 @@ namespace RoomToRevit
         static readonly Color Good = new Color(0.25f, 1f, 0.45f, 0.95f);
         static readonly Color Partly = new Color(1f, 0.7f, 0.2f, 0.95f);
         static readonly Color None = new Color(1f, 0.3f, 0.3f, 0.95f);
-        static readonly Color EraseColor = new Color(1f, 0.2f, 0.6f, 0.95f); // pink: delete gun
+        static readonly Color EraseColor = new Color(1f, 0.25f, 0.25f, 0.95f); // red: delete gun
+        static readonly Color MeshColor = new Color(0.3f, 0.85f, 1f, 0.95f);  // cyan: mesh gun
 
         [Tooltip("Half the square's opening angle, in degrees.")]
         public float halfAngle = 8f;
@@ -29,6 +30,16 @@ namespace RoomToRevit
         /// <summary>Delete gun: the trigger removes points instead of adding them.</summary>
         public bool Erasing { get; private set; }
         public void ToggleErase() { Erasing = !Erasing; XrPointer.Buzz(0.2f); }
+        /// <summary>A = spray, B = delete (point cloud mode). Also switches the gun on.</summary>
+        public void SetErase(bool erase)
+        {
+            if (!Enabled) Toggle();
+            Erasing = erase;
+            XrPointer.Buzz(0.2f);
+        }
+        /// <summary>Mesh mode: the gun lays mesh on the dots instead of adding dots.</summary>
+        public bool MeshGun => RoomModel.Mode == ScanMode.Mesh && !MeshLayer.Live;
+        private bool EraseNow => Erasing && RoomModel.Mode == ScanMode.PointCloud;
 
         /// <summary>How far a point is along the aim (metres).</summary>
         public float DepthAlongAim(Vector3 p) => Vector3.Dot(p - _origin, _rot * Vector3.forward);
@@ -118,7 +129,7 @@ namespace RoomToRevit
         private void Update()
         {
             XrPointer.Update();
-            Active = Enabled && RoomModel.Mode == ScanMode.PointCloud && XrPointer.Valid;
+            Active = XrPointer.Valid && ((Enabled && RoomModel.Mode == ScanMode.PointCloud) || RoomModel.Mode == ScanMode.Mesh);
             if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); _labelBack.gameObject.SetActive(false); IsFiring = false; _haveSurface = false; UpdateSound(); return; }
             if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
             if (_raycaster == null) _raycaster = FindFirstObjectByType<EnvironmentRaycastManager>();
@@ -148,8 +159,6 @@ namespace RoomToRevit
                 if (stick.magnitude < 0.3f) _stickWasCentred = true;
             }
             IsFiring = !overUi && XrPointer.Trigger;
-            // Right stick click switches spray / delete.
-            if (!XrPointer.IsHand && OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick, XrPointer.Controller)) ToggleErase();
             UpdateSound();
 
             // Measure the surface with 5 rays inside the square and take the middle value:
@@ -199,7 +208,7 @@ namespace RoomToRevit
                 Corners[i] = _origin + d * along;
             }
 
-            Color c = Erasing ? EraseColor : hits == 5 ? Good : hits > 0 ? Partly : None;
+            Color c = EraseNow ? EraseColor : MeshGun ? MeshColor : hits == 5 ? Good : hits > 0 ? Partly : None;
             if (IsFiring) c = Color.Lerp(c, Color.white, 0.35f);
             _square.enabled = true;
             _square.startColor = _square.endColor = c;
@@ -219,7 +228,7 @@ namespace RoomToRevit
             _label.characterSize = 0.0009f;
             _label.color = Color.white;
             float spray = SpraySize * 100f;
-            _label.text = (Erasing ? "DELETE GUN\n" : "") + (_scan != null ? $"Density   {_scan.DensityLabel}\n" : "")
+            _label.text = (EraseNow ? "DELETE GUN\n" : MeshGun ? "MESH GUN\n" : RoomModel.Mode == ScanMode.Mesh ? "DOTS + MESH\n" : "") + (_scan != null ? $"Density   {_scan.DensityLabel}\n" : "")
                         + (_haveSurface ? $"Distance  {_dist:0.00} m\n" : "Distance  --\n")
                         + $"Spray  {spray:0} x {spray:0} cm";
 
@@ -261,7 +270,7 @@ namespace RoomToRevit
             bool on = Active && IsFiring;
             if (on)
             {
-                _audio.pitch = Erasing ? 0.6f : 1f; // deeper hiss for delete
+                _audio.pitch = EraseNow ? 0.6f : MeshGun ? 0.8f : 1f; // deeper hiss for delete
                 if (!_audio.isPlaying) _audio.Play();
             }
             else if (_audio.isPlaying) _audio.Stop();

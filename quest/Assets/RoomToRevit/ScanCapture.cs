@@ -9,7 +9,7 @@
 // While scanning it also keeps sharp camera photos (with where the camera was looking), so the
 // mesh can be "wallpapered" with the real photos later (see Texturer.cs).
 //
-// Controls: left controller X = start / pause scanning. Left thumbstick click = clear scan.
+// Controls: left controller X = start / pause auto scan (Point cloud mode).
 // The floating menu (HudMenu) has the same actions.
 using System;
 using System.Collections.Generic;
@@ -193,14 +193,15 @@ namespace RoomToRevit
 
         private void Update()
         {
-            if (OVRInput.GetDown(OVRInput.Button.Three)) // X
+            // X = auto scan on / off, only in Point cloud mode (in Measure mode X takes a screenshot).
+            if (OVRInput.GetDown(OVRInput.RawButton.X) && RoomModel.Mode == ScanMode.PointCloud)
                 ToggleScanning();
-            if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick, OVRInput.Controller.LTouch) && RoomModel.Mode == ScanMode.PointCloud) // left stick click
-                Clear();
 
             if (_gun == null) _gun = FindFirstObjectByType<ScannerGun>();
             bool gunFiring = _gun != null && _gun.Active && _gun.IsFiring;
-            if (gunFiring && _gun.Erasing) EraseWithGun(_gun);
+            bool meshOnly = RoomModel.Mode == ScanMode.Mesh && !MeshLayer.Live; // mesh gun: no new dots
+            if (gunFiring && meshOnly) TakePhotoOnly();
+            else if (gunFiring && _gun.Erasing && RoomModel.Mode == ScanMode.PointCloud) EraseWithGun(_gun);
             else if (gunFiring) Capture(_gun);
             else if (IsScanning) Capture(null);
             else if (_gun != null && _gun.Active && RoomModel.Mode == ScanMode.PointCloud)
@@ -214,6 +215,68 @@ namespace RoomToRevit
             }
         }
 
+        /// <summary>Mesh gun: keeps camera photos of what you spray (for its texture) without adding dots.</summary>
+        private void TakePhotoOnly()
+        {
+            if (!HasCameraPermission()) { RequestCameraPermission(); return; }
+            if (_camera == null || !_camera.IsPlaying || !_camera.IsUpdatedThisFrame) return;
+            NativeArray<Color32> colors = _camera.GetColors();
+            Vector2Int res = _camera.CurrentResolution;
+            if (!colors.IsCreated || colors.Length < res.x * res.y) return;
+            TryTakePhoto(colors, res, _camera.GetCameraPose());
+        }
+
+        /// <summary>The passthrough camera (for measurement screenshots).</summary>
+        public PassthroughCameraAccess PassthroughCam => _camera;
+
+        /// <summary>Called for every new dot (used by "Point cloud spray meshing").</summary>
+        public static Action<Vector3> PointAdded;
+
+        /// <summary>Runs f on every dot (Unity coordinates).</summary>
+        public void ForEachPoint(Action<Vector3> f)
+        {
+            for (int k = 0; k < _count; k++) f(_posSum[k] / _hits[k]);
+        }
+
+        /// <summary>Copy of the dots the test says yes to, for meshing a part of the room.</summary>
+        public MeshInput SnapshotWhere(Func<Vector3, bool> test)
+        {
+            var idx = new List<int>();
+            for (int k = 0; k < _count; k++) if (test(_posSum[k] / _hits[k])) idx.Add(k);
+            int n = idx.Count;
+            var m = new MeshInput
+            {
+                Count = n,
+                X = new float[n], Y = new float[n], Z = new float[n],
+                NX = new float[n], NY = new float[n], NZ = new float[n],
+                R = new byte[n], G = new byte[n], B = new byte[n], Hits = new byte[n],
+            };
+            for (int i = 0; i < n; i++)
+            {
+                int k = idx[i];
+                float h = _hits[k];
+                Vector3 p = _posSum[k] / h, nr = _nrmSum[k].normalized, c = _colSum[k] / h;
+                m.X[i] = p.x; m.Y[i] = p.y; m.Z[i] = p.z;
+                m.NX[i] = nr.x; m.NY[i] = nr.y; m.NZ[i] = nr.z;
+                m.R[i] = (byte)Mathf.Clamp(c.x, 0, 255); m.G[i] = (byte)Mathf.Clamp(c.y, 0, 255); m.B[i] = (byte)Mathf.Clamp(c.z, 0, 255);
+                m.Hits[i] = (byte)Mathf.Min(_hits[k], 255);
+            }
+            return m;
+        }
+
+        /// <summary>Adds dots read back from a saved scan (Unity coordinates).</summary>
+        public void ImportPoint(Vector3 p, Vector3 n, Color32 c, int hits)
+        {
+            if (_count >= maxCells) return;
+            if (_count == _posSum.Length) Grow();
+            int k = _count++;
+            int level = Density;
+            _index[level][Key(p, DensityCell[level])] = k;
+            hits = Mathf.Max(1, hits);
+            _posSum[k] = p * hits; _nrmSum[k] = n * hits; _colSum[k] = new Vector3(c.r, c.g, c.b) * hits; _hits[k] = hits;
+            _previewDirty = true;
+        }
+
         private ScannerGun _gun;
 
         /// <summary>Captures one camera frame: everything in view, or only inside the scanner gun's square.</summary>
@@ -223,7 +286,7 @@ namespace RoomToRevit
             if (_raycaster == null || !EnvironmentRaycastManager.IsSupported) { Status = "Depth not available on this headset."; return; }
             if (_camera == null || !_camera.IsPlaying) { Status = "Starting the camera..."; return; }
             if (!_camera.IsUpdatedThisFrame) return;
-            if (_count >= maxCells) { Status = "Scan is full. Send it (A) or clear it (left stick click)."; return; }
+            if (_count >= maxCells) { Status = "Scan is full. Send it (Files menu) or delete it (Delete all)."; return; }
 
             NativeArray<Color32> colors = _camera.GetColors();
             Vector2Int res = _camera.CurrentResolution;
@@ -400,6 +463,41 @@ namespace RoomToRevit
             });
         }
 
+        /// <summary>Adds a photo read back from a saved file. Decodes it here (main thread).</summary>
+        public bool ImportPhoto(Vector3 o, Vector3 a, Vector3 b, Vector3 c, int w, int h, byte[] thumb, byte[] jpeg)
+        {
+            var tex = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                if (!tex.LoadImage(jpeg, false) || tex.width != w || tex.height != h) return false;
+                Color32[] px = tex.GetPixels32();
+                int shrink = Mathf.Max(1, headsetPhotoShrink), sw = w / shrink, sh = h / shrink, n = shrink * shrink;
+                var small = new byte[sw * sh * 3];
+                for (int y = 0; y < sh; y++)
+                for (int x = 0; x < sw; x++)
+                {
+                    int r = 0, g = 0, bl = 0;
+                    for (int yy = 0; yy < shrink; yy++)
+                    {
+                        int row = (y * shrink + yy) * w + x * shrink;
+                        for (int xx = 0; xx < shrink; xx++) { Color32 q = px[row + xx]; r += q.r; g += q.g; bl += q.b; }
+                    }
+                    int k = (y * sw + x) * 3;
+                    small[k] = (byte)(r / n); small[k + 1] = (byte)(g / n); small[k + 2] = (byte)(bl / n);
+                }
+                var photo = new Photo
+                {
+                    O = o, A = a, B = b, C = c, Forward = Vector3.Cross(b, c).normalized, W = w, H = h,
+                    Thumb = thumb, Jpeg = jpeg, SW = sw, SH = sh, Small = small, Ready = true,
+                };
+                if (Vector3.Dot(photo.Forward, a) < 0) photo.Forward = -photo.Forward;
+                lock (_photos) _photos.Add(photo);
+                return true;
+            }
+            catch (Exception e) { Debug.LogException(e); return false; }
+            finally { Destroy(tex); }
+        }
+
         private List<Photo> ReadyPhotos()
         {
             var list = new List<Photo>();
@@ -420,6 +518,35 @@ namespace RoomToRevit
                     B = new[] { p.B.x, p.B.y, p.B.z }, C = new[] { p.C.x, p.C.y, p.C.z },
                     W = p.SW, H = p.SH, Rgb = p.Small,
                 });
+            }
+            return views;
+        }
+
+        /// <summary>Only the photos that look at this spot (for texturing one piece of the mesh).</summary>
+        public List<TexView> HeadsetViewsNear(Vector3 c, float reach)
+        {
+            var views = new List<TexView>();
+            foreach (var v in HeadsetViews())
+            {
+                Vector3 o = new Vector3(v.O[0], v.O[1], v.O[2]);
+                Vector3 a = new Vector3(v.A[0], v.A[1], v.A[2]), b = new Vector3(v.B[0], v.B[1], v.B[2]), cc = new Vector3(v.C[0], v.C[1], v.C[2]);
+                Vector3 f = Vector3.Cross(b, cc).normalized;
+                if (Vector3.Dot(f, a) < 0) f = -f;
+                Vector3 w = c - o;
+                float depth = Vector3.Dot(w, f), ad = Vector3.Dot(a, f);
+                if (depth < -reach || w.magnitude > 6f) continue;
+                if (depth > 0.05f)
+                {
+                    // Where the spot lands in the photo (0..1); keep photos that see it or nearly do.
+                    Vector3 q = w * (ad / depth) - a;
+                    float bb = Vector3.Dot(b, b), bc = Vector3.Dot(b, cc), c2 = Vector3.Dot(cc, cc), det = bb * c2 - bc * bc;
+                    if (Mathf.Abs(det) < 1e-9f) continue;
+                    float u = (c2 * Vector3.Dot(q, b) - bc * Vector3.Dot(q, cc)) / det;
+                    float vv = (bb * Vector3.Dot(q, cc) - bc * Vector3.Dot(q, b)) / det;
+                    float slack = reach / depth * 2f + 0.1f;
+                    if (u < -slack || u > 1 + slack || vv < -slack || vv > 1 + slack) continue;
+                }
+                views.Add(v);
             }
             return views;
         }
@@ -472,6 +599,7 @@ namespace RoomToRevit
             _nrmSum[k] += n;
             _colSum[k] += new Vector3(c.r, c.g, c.b);
             _hits[k]++;
+            PointAdded?.Invoke(p);
         }
 
         private static long Key(Vector3 p, float cell)

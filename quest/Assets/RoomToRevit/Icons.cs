@@ -7,7 +7,9 @@ namespace RoomToRevit
 {
     public static class Icon
     {
-        public const char Pin = '\uf10d', Follow = '\ue89f';
+        public const char Pin = '\uf10d', Follow = '\ue536', Handheld = '\ue925', Resize = '\uf1ce';
+        public const char Select = '\ue569', EditShape = '\ue3c2', Ruler = '\ue41c', Edit = '\ue3c9', Camera = '\ue412';
+        public const char Eye = '\ue8f4', EyeOff = '\ue8f5', RayGun = '\ue1b3', Grain = '\ue3ea';
         public const char Play = '\ue037', Pause = '\ue034', Spray = '\ue3a5', Erase = '\ueb77';
         public const char Keep = '\ue5ca', KeepAll = '\ue877';
         public const char Next = '\ue5c8', Finish = '\uf06e';
@@ -24,50 +26,65 @@ namespace RoomToRevit
             }
         }
 
+        /// <summary>Buttons with two icons side by side.</summary>
+        public static readonly Dictionary<string, string> Pair = new Dictionary<string, string>
+        {
+            ["Point cloud spray meshing"] = "\ue3ea\ue1b3",   // grain + ray gun
+        };
+
         /// <summary>Button name -> icon.</summary>
         public static readonly Dictionary<string, char> For = new Dictionary<string, char>
         {
-            // Top bar and tabs
+            // Corners and top bar
             ["Fixed in room"] = Pin,
-            ["AI scan"] = '\uf06c',          // smart_toy
-            ["Revit model"] = '\ue9fe',      // view_in_ar
-            ["3D modeling"] = '\ue9fe',
-            ["Object edit (drag corners, edges, faces)"] = '\ue3c2',      // crop_free (corners)
+            ["Resize"] = Resize,
+            ["Files"] = '\ue2c8',           // folder_open
+            ["Close"] = '\ue5cd',
+            // Modes
+            ["Point cloud"] = Grain,
+            ["Mesh"] = '\ue421',            // texture
+            ["3D modeling"] = '\ue9fe',     // view_in_ar
+            ["Measure"] = Ruler,
+            ["Show / hide"] = Eye,
+            // Point cloud
+            ["Auto scan"] = '\uf04e',       // radar
+            ["Ray gun"] = RayGun,
+            ["Delete all points"] = '\ue92b', // delete_forever
+            ["Density 1.5 cm"] = '\ue3a5',  // blur_on
+            // Mesh
+            ["Spray mesh"] = RayGun,
+            ["Generate from all points"] = '\ue3ec', // grid_on
+            ["Clear all mesh"] = '\ue92b',
+            // 3D modeling
+            ["Walls from point cloud"] = '\ue663',  // auto_fix_high
+            ["Tap walls"] = '\ue913',               // touch_app
+            ["AI furniture scan"] = '\uf06c',       // smart_toy
+            ["Start over (empty room)"] = '\uf053', // restart_alt
+            ["Select"] = Select,
+            ["Edit shape"] = EditShape,
             ["Undo last change (Y)"] = '\ue166',
-            ["Point cloud"] = '\ue3ea',      // grain
-            ["Measure"] = '\ue41c',          // straighten
-            // Build the room
-            ["Start over (empty room)"] = '\uf053',   // restart_alt
-            ["Tap walls"] = '\ue913',                 // touch_app
-            ["Auto from scan, then fix"] = '\ue663',  // auto_fix_high
-            ["Fully automatic"] = '\ue65f',           // auto_awesome
+            ["Keep"] = Keep,
+            ["Change type"] = '\ue574',     // category
+            ["Copy"] = '\ue14d',            // content_copy
+            ["Delete"] = '\ue872',
             ["Undo"] = '\ue166',
             ["Next step"] = Next,
-            ["Door"] = '\ueffd',             // door_front
+            ["Door"] = '\ueffd',            // door_front
             ["Window"] = '\uf088',
             ["Stop"] = '\ue047',
-            // Point cloud
-            ["Scanner gun"] = '\ue1b3',      // gps_fixed
-            ["Start scan"] = Play,
-            ["Clear scan"] = '\ue16c',       // delete_sweep
-            ["Density 1.5 cm"] = '\ue3a5',   // blur_on
             // Measure
-            ["Measuring"] = '\ue41c',
-            ["Editing"] = '\ue3c9',          // edit
-            ["Units: cm"] = '\uea49',        // square_foot
-            ["Clear all"] = '\ue16c',
-            // Send and layers
-            ["Send to Revit"] = '\ue163',    // send
-            ["Save on headset"] = '\ue161',  // save
-            ["Export files"] = '\ue2c4',     // file_download
-            ["Mesh"] = '\ue421',             // texture
-            // Edit
-            ["Change type"] = '\ue574',      // category
-            ["Lower"] = '\ue258',            // vertical_align_bottom
-            ["Taller"] = '\ue25a',           // vertical_align_top
-            ["Turn 90°"] = '\ue418',         // rotate_90_degrees_ccw
-            ["Keep"] = Keep,
-            ["Delete"] = '\ue872',
+            ["Length"] = Ruler,
+            ["Area"] = '\ue25e',            // format_shapes
+            ["Volume"] = '\ue84d',          // 3d_rotation
+            ["Measuring"] = Ruler,
+            ["Editing"] = Edit,
+            ["Units: cm"] = '\uea49',       // square_foot
+            ["Clear all"] = '\ue16c',       // delete_sweep
+            // Files
+            ["Send to Revit"] = '\ue163',   // send
+            ["Save on headset"] = '\ue161', // save
+            ["Export files"] = '\ue2c4',    // file_download
+            ["Import last saved"] = '\ue2c6', // file_upload
         };
     }
 }

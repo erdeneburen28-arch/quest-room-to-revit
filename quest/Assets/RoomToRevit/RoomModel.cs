@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace RoomToRevit
 {
-    public enum ScanMode { Model, PointCloud, Measure }
+    public enum ScanMode { Model, PointCloud, Measure, Mesh }
 
     public class RoomModel : MonoBehaviour
     {
@@ -114,6 +114,20 @@ namespace RoomToRevit
             Data = built;
             FloorY = floorY;
             Edited = true;
+            Changed?.Invoke();
+        }
+
+        /// <summary>Loads a model saved on the headset (Files > Import last saved).</summary>
+        public void LoadSaved(RoomData d, float floorY)
+        {
+            d.floorOutline ??= new Pt2[0];
+            d.walls ??= new WallData[0];
+            d.openings ??= new OpeningData[0];
+            d.furniture ??= new FurnitureData[0];
+            Data = d;
+            FloorY = floorY;
+            Edited = true;
+            _rejected.Clear();
             Changed?.Invoke();
         }
 
@@ -222,6 +236,39 @@ namespace RoomToRevit
             Data.furniture = list.ToArray();
             MarkEdited(true);
             return f.id;
+        }
+
+        /// <summary>Copies a piece of furniture (or a door/window) a little to the side. Returns the new id.</summary>
+        public string Duplicate(string id)
+        {
+            if (Data == null || id == null) return null;
+            var f = Furniture(id);
+            if (f != null)
+            {
+                var c = JsonUtility.FromJson<FurnitureData>(JsonUtility.ToJson(f));
+                float a = f.angle * Mathf.Deg2Rad, step = Mathf.Max(f.width, 0.3f) + 0.1f;
+                c.center = new Pt3(f.center.x + Mathf.Cos(a) * step, f.center.y + Mathf.Sin(a) * step, f.center.z);
+                int n = 1; while (Furniture("C" + n) != null) n++;
+                c.id = "C" + n;
+                Data.furniture = new List<FurnitureData>(Data.furniture) { c }.ToArray();
+                MarkEdited(true);
+                return c.id;
+            }
+            var o = Opening(id);
+            if (o != null)
+            {
+                var c = JsonUtility.FromJson<OpeningData>(JsonUtility.ToJson(o));
+                var w = Wall(o.wallId);
+                Vector2 dir = w != null ? new Vector2(w.end.x - w.start.x, w.end.y - w.start.y).normalized : Vector2.right;
+                float step = o.width + 0.2f;
+                c.center = new Pt3(o.center.x + dir.x * step, o.center.y + dir.y * step, o.center.z);
+                int n = 1; while (Opening("CO" + n) != null) n++;
+                c.id = "CO" + n;
+                Data.openings = new List<OpeningData>(Data.openings) { c }.ToArray();
+                MarkEdited(true);
+                return c.id;
+            }
+            return null;
         }
 
         /// <summary>The next kind in the list (door -> window, desk -> table -> chair ...).</summary>

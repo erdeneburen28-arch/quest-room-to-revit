@@ -62,73 +62,56 @@ If step 4 fails, copy the red error text and send it.
 2. In Revit, open a project and click **Live Link**. If Windows asks about the firewall,
    allow Revit on **Private networks**.
 3. On the headset, open **RoomToRevitQuest**. The text in front of you should show your PC's name.
-4. A dark floating menu follows your head. Point at it with the controller and pull the
-   **trigger** to press a button. To move it, point at the small bar on top, hold the trigger
-   and drag; it stays at that spot in your view. The **≡ menu button** on the left controller
-   hides or shows it.
-   At the top, pick a mode:
-   - Menu buttons are **icons**: point at one for a second and its name shows above it.
-   - **3D modeling** (this sends the Revit model): walls, doors, windows and furniture, built
-     by the app itself (Meta's room setup is not used). The ROOM row has three ways to build:
-     - **Tap walls**: point and pull the trigger at the floor, then the ceiling (or Next to
-       use 2.7 m), then each wall in turn going round the room (anywhere on the wall: it
-       measures the real surface). **Next** closes the room; corners are worked out where
-       walls meet. Then doors and windows: pick **Door** or **Window**, point at one corner,
-       then the opposite corner. **Undo** removes the last tap. **Finish** when done.
-     - **Auto from scan, then fix**: after scanning dots in Point cloud mode, it finds the
-       floor, ceiling, walls, doors and windows in them and shows them as grey guesses.
-     - **Fully automatic**: press it and walk round looking at every wall, floor to ceiling,
-       and the furniture. It scans dots and runs the AI scan at the same time. **Finish**
-       builds the room, keeps everything and sends it to Revit.
-     **Start over** empties the room.
-     **Object edit** (last button in the ROOM row) reshapes elements right on their boxes, like
-     in VR modelling apps: point at a corner and a node appears (bigger after half a second),
-     at an edge and it lights up, at a face and it lights up. Hold the **trigger** and move:
-     a face is pushed or pulled (it snaps to other elements' faces within 3 cm), a corner or
-     level edge stretches the box, an upright edge turns furniture (snaps to right angles).
-     Pushing a wall's face moves the wall; joined walls and its doors/windows follow. Sizes
-     are in whole centimetres and show next to the laser. **Y** (or the undo icon) undoes the
-     last change. **Grip** still moves a whole element.
-     Fix the model with the controller: **trigger** on an element selects it, **hold grip**
-     to grab and move it (twist your wrist to turn furniture; stick up/down pushes it away or
-     pulls it closer), the **stick** resizes the selected element. The EDIT buttons change
-     its type (door/window, desk/table/chair...), make it lower or taller, turn it 90°, or
-     delete it.
-     **Send to Revit** sends only the model: walls, doors, windows, furniture.
-   - **Point cloud**: the right controller is a **scanner gun**. It shows a square on the
-     room (green = can measure there, red = can't). Hold the **trigger** and only what is
-     inside the square is captured. Right stick left/right makes the square smaller/bigger;
-     flick it forward/back for more/fewer points (30, 20, 15, 10, 5, 3, 2, 1.5, 1 cm, 5 mm).
-     **Delete gun**: click the right stick (or press **Gun: Spray / Gun: Delete** in the menu)
-     and the square turns pink; hold the trigger to erase the dots inside it. The gun makes a
-     spray-paint sound while you hold the trigger (lower when deleting).
-     Turn **Scanner gun** off in the menu to use **Start scan** instead, which captures
-     everything you look at. Scan from about 1 to 3 m away. Coloured dots show what is captured, and sharp
-     camera photos are kept for the texture. **Send to Revit** sends only the dots and photos:
-     Revit adds the point cloud and mesh and saves a photo-textured OBJ, without touching
-     the model.
+4. A dark floating menu appears in front of you. Point at it with the controller and pull the
+   **trigger** to press a button (or tap it with your index fingertip). Buttons are **icons**:
+   point at one for a second and its name shows.
+   - **Move it**: hold the **grip** anywhere on it (or the trigger on the top bar) and move.
+     **Resize**: the round button bottom right, hold the trigger and drag.
+     The **≡ menu button** on the left controller brings it in front of you or hides it.
+   - **Pin** (round button bottom left) switches how the menu stays, the icon changes each time:
+     **Fixed in room** -> **Follows me** (same height and distance as you walk) ->
+     **Handheld** (it sits above your left hand or left controller, like a palm menu).
+   - **Files** (top right): **Send to Revit**, **Save on headset**, **Export files**
+     (OBJ mesh + PLY points) and **Import last saved** (loads the newest saved file back:
+     model, dots and photos). In 3D modeling mode Send to Revit sends the model; in Point
+     cloud or Mesh mode it sends the dots and photos.
+   - **Mode row**: Point cloud, Mesh, 3D modeling, Measure. The **eye** under each mode shows or
+     hides that layer. Anything that deletes a lot asks **Are you sure?** first.
+   - Small **tags above the controller buttons** show what A, B and X do in each mode.
+   - **Point cloud**: **Auto scan** (or **X**) captures everything you look at. **Ray gun**
+     turns the scanner gun on: a square on the room (green = can measure there, red = can't).
+     **A = Spray**, **B = Delete** (the square turns red and erases the dots inside it). Hold
+     the **trigger** to fire. Right stick left/right = square size, flick forward/back = density
+     (30 cm ... 5 mm). **Delete all points** removes every dot and photo (asks first). The
+     density button and the dot-size slider are below. Scan from about 1 to 3 m away.
+   - **Mesh**: mesh is never made by itself, only with these buttons:
+     **Spray mesh**: the same gun (square, density, distance, size), but holding the trigger
+     lays mesh on the dots under the square right away, and a camera photo is taken and pasted
+     on. No new dots are added.
+     **Point cloud spray meshing**: the gun adds dots and meshes them as they come.
+     **Generate from all points**: meshes every dot. **Clear all mesh** removes the mesh (the
+     dots stay; asks first).
+   - **3D modeling** (this sends the Revit model):
+     BUILD: **Walls from point cloud** finds floor, ceiling, walls, doors and windows in the
+     dots you already scanned (it never starts scanning) and shows them as grey guesses.
+     **Tap walls**: tap the floor, the ceiling (or Next for 2.7 m), each wall in turn going round
+     the room, then Next closes the room; then doors and windows corner to corner.
+     **AI furniture scan**: look slowly round the room for 20 seconds; furniture appears as grey
+     guesses. **Start over** empties the room (asks first).
+     TOOLS: **Select (A)**: trigger selects an element, hold **grip** to move it (twist to turn),
+     stick resizes. **Edit shape (B)**: point at a corner, edge or face and drag with the
+     trigger (push/pull, stretch, turn, with snapping). **Y** undoes the last shape change.
+     SELECTED: **Keep** (a grey guess becomes real; with nothing selected: Keep all),
+     **Change type**, **Copy**, **Delete**. Only kept (coloured) elements go to Revit.
+   - **Measure**: TYPE: **Length** (two points), **Area** (tap the corners, then the first corner
+     again to close: m²), **Volume** (an area, then tap the top, e.g. the ceiling: m³).
+     **A = Measuring**, **B = Editing** (select, drag a corner dot, Delete / Clear all; the list on
+     the menu selects too). **Units**: m, cm, mm, ft-in. **X = screenshot**: a camera photo with
+     the measurements drawn on, saved on the headset in the exports folder (copy it to the PC
+     over USB with the other exported files).
    - The first scan asks for camera access: allow it.
-   - **Measure**: a tape measure. In **Measuring**, point at a spot and pull the trigger for
-     the first point, then again for the second: the distance shows on the line (ends snap to
-     earlier measurements). In **Editing**, point at a line or end dot and pull the trigger to
-     select it; hold on an end dot and drag to move it; **Delete** / **Clear all**.
-     **Units** switches m, cm, mm, ft-in. The **Measure** layer button shows or hides them.
-   - **AI scan** (button at the top of the menu): press it and look slowly round the room for
-     20 seconds (press again to finish early). An AI on the headset (offline) recognises
-     chairs, sofas, beds, tables, TVs, plants, toilets, sinks, fridges and ovens and places a
-     box of the right kind and size for each; Revit uses a matching family. Each find shows
-     as a **grey box**: a guess. Select it
-     and press **Keep** to make it real furniture (purple), or **Delete** to drop it (the AI
-     won't suggest it there again). **Keep all** keeps every guess at once. Only kept
-     (coloured) elements are sent to Revit; the automatic room builder's walls, doors and
-     windows work the same way.
-   - **Bare hands** work too (put the controllers down): point with your hand, pinch thumb +
-     index to press / select / capture, pinch thumb + middle finger to grab and move. Hands
-     have no stick, so use the menu for density. Use the menu like Quest's own: bring your
-     index fingertip to it and **tap** buttons, or slide along a slider. **Pinch** next to the
-     menu (not on a button) to grab it and move it with your hand.
-   - Next to the controller the scanner gun shows **density, distance and spray size**.
-   - Buttons still work: **A** send, **B** save on headset, **X** start/pause scan.
+   - **Bare hands** work too: point with your hand, pinch thumb + index to press / fire, pinch
+     thumb + middle finger to grab. Touch the menu with your fingertip.
    - If the PC is never found, type the PC address shown in Revit into **Pc Address** on the
      `Room To Revit` object in Unity, and build again.
 5. Measure 2 or 3 walls with a tape, corner to corner, plus the ceiling height. In Revit

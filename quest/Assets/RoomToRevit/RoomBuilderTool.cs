@@ -166,7 +166,7 @@ namespace RoomToRevit
             _openA = null;
             _cornerA.gameObject.SetActive(false);
             _outline.positionCount = 0; _aimRing.positionCount = 0;
-            Status = "Room built. Fix anything in EDIT, then Send to Revit.";
+            Status = "Room built. Fix anything with Select or Edit shape, then Files > Send to Revit.";
         }
 
         public void Cancel()
@@ -398,7 +398,7 @@ namespace RoomToRevit
             if (_auto != null) return;
             if (_scan == null || _scan.CellCount < 2000)
             {
-                Status = "Not enough dots yet. Scan the room first: Point cloud mode, Start scan, look at every wall floor to ceiling. (Or use Full auto.)";
+                Status = "Not enough dots yet. Scan first in Point cloud mode (Auto scan or Ray gun), every wall floor to ceiling, then press Walls from point cloud again.";
                 return;
             }
             var snap = _scan.Snapshot();
