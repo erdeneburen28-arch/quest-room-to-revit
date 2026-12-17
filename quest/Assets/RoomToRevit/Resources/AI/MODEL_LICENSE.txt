@@ -1,5 +1,7 @@
-yolov9.sentis and yolo_classes.txt: YOLOv9 object detector (80 everyday object types),
-converted for Unity Inference Engine. Taken from Meta's Unity-PassthroughCameraApiSamples
-(Assets/PassthroughCameraApiSamples/MultiObjectDetection/SentisInference/Model), where these
-files are licensed under the MIT License of https://github.com/MultimediaTechLab/YOLO
-(see https://github.com/MultimediaTechLab/YOLO/blob/main/LICENSE).
+yolov9.sentis and yolo_classes.txt: the headset's AI object finder.
+
+Starting point: YOLOv9-tiny (80 COCO types), as shipped in Meta's Unity-PassthroughCameraApiSamples.
+Retrained on Burnee with training/ (Ultralytics, AGPL-3.0) to 103 types: the 80 COCO types plus
+23 room items (training/classes.py), using COCO 2017 (annotations CC BY 4.0) and Open Images V7
+(boxes CC BY 4.0, photos CC BY 2.0). Converted from ONNX with Room to Revit > Convert AI model.
+Fine for this private app; if the app is ever shared or sold, check the Ultralytics AGPL terms.

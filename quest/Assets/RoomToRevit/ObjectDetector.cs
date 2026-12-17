@@ -1,8 +1,10 @@
 // Live AI object finder, fully on the headset (no internet).
 //
-// A few times a second a small vision model (YOLOv9, 80 everyday object types) looks at the
-// passthrough camera picture. For the furniture-like things it recognises (chairs, sofas, beds,
-// tables, TVs, plants, toilets, sinks, fridges...) it measures where they are with the headset's
+// A few times a second a small vision model looks at the passthrough camera picture. It is
+// YOLOv9-tiny retrained on Burnee (see training/) to know 103 types: COCO's 80 everyday things plus
+// 23 room items (doors, windows, sockets, wardrobes, desks, appliances...). For the furniture-like
+// things it recognises (chairs, sofas, beds, tables, desks, cabinets, appliances...) it measures
+// where they are with the headset's
 // depth, shows a floating label, and once it has seen the same thing a few times it adds it to
 // the Revit model as furniture (unless the room setup already has something there).
 // You can then fix it like any other element (ModelEditor), or delete it.
@@ -44,7 +46,28 @@ namespace RoomToRevit
             ["oven"] = ("appliance", 0.6f),
             ["microwave"] = ("appliance", 0.4f),
             ["bench"] = ("other", 0.4f),
+            // Room items the retrained model added (training/classes.py).
+            ["desk"] = ("desk", 0.7f),
+            ["cabinet"] = ("storage", 0.5f),
+            ["wardrobe"] = ("storage", 0.6f),
+            ["drawers"] = ("storage", 0.5f),
+            ["shelf"] = ("storage", 0.35f),
+            ["lamp"] = ("lamp", 0.4f),
+            ["washing machine"] = ("appliance", 0.6f),
+            ["dishwasher"] = ("appliance", 0.6f),
+            ["stove"] = ("appliance", 0.6f),
+            ["bathtub"] = ("other", 0.75f),
+            ["fireplace"] = ("other", 0.5f),
         };
+
+        /// <summary>Things on or in walls / ceilings: shown with a label only, not added to the model (yet).</summary>
+        static readonly Dictionary<string, string> LabelOnly = new Dictionary<string, string>
+        {
+            ["door"] = "door", ["window"] = "window", ["socket"] = "socket", ["light switch"] = "light switch",
+            ["radiator"] = "radiator", ["mirror"] = "mirror", ["curtain"] = "curtain", ["blind"] = "blind",
+            ["ceiling fan"] = "ceiling fan", ["stairs"] = "stairs", ["shower"] = "shower", ["countertop"] = "countertop",
+        };
+        const string LabelId = "label"; // ModelId of label-only finds
 
         /// <summary>True while an AI scan is running.</summary>
         public bool Enabled { get; private set; }
@@ -130,7 +153,7 @@ namespace RoomToRevit
                 if (f.ModelId == null && f.Seen >= 2 && AddToModel(f)) added++;
             foreach (var f in _found) UpdateLabel(f);
             int total = 0;
-            foreach (var f in _found) if (f.ModelId != null && f.ModelId != "skip") total++;
+            foreach (var f in _found) if (f.ModelId != null && f.ModelId != "skip" && f.ModelId != LabelId) total++;
             Status = $"AI scan done: {total} piece(s) of furniture placed as grey guesses. Keep or Delete them in EDIT.";
             XrPointer.Buzz(0.3f);
         }
@@ -175,7 +198,8 @@ namespace RoomToRevit
             {
                 if (scores[i] < minScore) continue;
                 int c = ids[i];
-                if (c < 0 || c >= _classes.Length || !Wanted.ContainsKey(_classes[c])) continue;
+                if (c < 0 || c >= _classes.Length) continue;
+                if (!Wanted.ContainsKey(_classes[c]) && !LabelOnly.ContainsKey(_classes[c])) continue;
                 order.Add(i);
             }
             order.Sort((a, b) => scores[b].CompareTo(scores[a]));
@@ -206,6 +230,7 @@ namespace RoomToRevit
 
         private void Measure(string cls, Rect box, Pose pose)
         {
+            if (LabelOnly.TryGetValue(cls, out string labelKind)) { MarkOnly(labelKind, cls, box, pose); return; }
             var (kind, typicalDepth) = Wanted[cls];
             float floorY = _model != null ? _model.FloorY : 0f;
 
@@ -268,9 +293,46 @@ namespace RoomToRevit
             UpdateLabel(best);
         }
 
+        /// <summary>Wall / ceiling items: find the spot with a few depth rays and show a label there.</summary>
+        private void MarkOnly(string kind, string cls, Rect box, Pose pose)
+        {
+            var pts = new List<Vector3>();
+            for (int j = 0; j < 3; j++)
+            for (int i = 0; i < 3; i++)
+            {
+                float px = Mathf.Lerp(box.xMin, box.xMax, (i + 0.5f) / 3f) / _inputSize.x;
+                float py = Mathf.Lerp(box.yMin, box.yMax, (j + 0.5f) / 3f) / _inputSize.y;
+                Ray ray = _camera.ViewportPointToRay(new Vector2(px, 1f - py), pose);
+                if (_raycaster.Raycast(ray, out EnvironmentRaycastHit hit, 6f) && hit.status == EnvironmentRaycastHitStatus.Hit)
+                    pts.Add(hit.point);
+            }
+            if (pts.Count < 3) return;
+            pts.Sort((a, b) => Vector3.Dot(a - pose.position, pose.forward).CompareTo(Vector3.Dot(b - pose.position, pose.forward)));
+            Vector3 spot = pts[pts.Count / 2]; // middle distance: ignores hits through glass or past the edge
+            float top = float.MinValue; foreach (var p in pts) top = Mathf.Max(top, p.y);
+
+            Found best = null; float bestD = float.MaxValue;
+            foreach (var f in _found)
+            {
+                if (f.Kind != kind || f.ModelId != LabelId) continue;
+                float d = Vector3.Distance(f.Centre, spot);
+                if (d < 0.4f && d < bestD) { bestD = d; best = f; }
+            }
+            if (best == null)
+            {
+                best = new Found { Kind = kind, Name = cls, Centre = spot, ModelId = LabelId };
+                _found.Add(best);
+            }
+            else best.Centre = Vector3.Lerp(best.Centre, spot, 1f / Mathf.Min(best.Seen + 1, 6));
+            best.Height = Mathf.Max(0.05f, top - best.Centre.y);
+            best.Seen++;
+            best.LastSeen = Time.time;
+            UpdateLabel(best);
+        }
+
         private bool AddToModel(Found f)
         {
-            if (_model == null) return false;
+            if (_model == null || f.ModelId == LabelId) return false;
             _model.EnsureData();
             var data = new FurnitureData
             {
@@ -302,8 +364,15 @@ namespace RoomToRevit
                 f.Label.alignment = TextAlignment.Center;
                 go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
             }
-            bool added = f.ModelId != null && f.ModelId != "skip";
             string title = char.ToUpper(f.Kind[0]) + f.Kind.Substring(1);
+            if (f.ModelId == LabelId)
+            {
+                f.Label.text = title;
+                f.Label.color = new Color(0.55f, 0.85f, 1f); // blue: label only, not in the Revit model
+                f.Label.transform.position = f.Centre + Vector3.up * (f.Height + 0.05f);
+                return;
+            }
+            bool added = f.ModelId != null && f.ModelId != "skip";
             f.Label.text = added ? $"{title}  (placed)" : f.ModelId == "skip" ? $"{title}  (already there)" : $"{title}?";
             f.Label.color = added ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.9f, 0.4f);
             f.Label.transform.position = f.Centre + Vector3.up * (f.Height + 0.08f);
@@ -328,6 +397,7 @@ namespace RoomToRevit
             int added = 0, pending = 0;
             foreach (var f in _found)
             {
+                if (f.ModelId == LabelId) continue;
                 if (f.ModelId != null && f.ModelId != "skip") added++;
                 else if (f.ModelId == null) pending++;
             }
