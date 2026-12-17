@@ -9,5 +9,6 @@ EditorBuildSettings:
     path: Assets/RoomToRevit/RoomToRevit.unity
     guid: ef3e3479ff8d6804484352f0cbc5565b
   m_configObjects:
+    com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: b264795dee19b53409e3a1c6fb8a4456, type: 2}
     com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 0e295fee4e2da0f4896fcf35b58af49b, type: 2}
