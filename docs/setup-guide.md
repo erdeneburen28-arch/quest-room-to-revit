@@ -79,6 +79,9 @@ If step 4 fails, copy the red error text and send it.
      room (green = can measure there, red = can't). Hold the **trigger** and only what is
      inside the square is captured. Right stick left/right makes the square smaller/bigger;
      flick it forward/back for more/fewer points (30, 20, 15, 10, 5, 3, 2, 1.5, 1 cm, 5 mm).
+     **Delete gun**: click the right stick (or press **Gun: Spray / Gun: Delete** in the menu)
+     and the square turns pink; hold the trigger to erase the dots inside it. The gun makes a
+     spray-paint sound while you hold the trigger (lower when deleting).
      Turn **Scanner gun** off in the menu to use **Start scan** instead, which captures
      everything you look at. Scan from about 1 to 3 m away. Coloured dots show what is captured, and sharp
      camera photos are kept for the texture. **Send to Revit** sends only the dots and photos:
@@ -95,7 +98,9 @@ If step 4 fails, copy the red error text and send it.
      fridges and ovens, labels them, and adds them to the Revit model as furniture.
    - **Bare hands** work too (put the controllers down): point with your hand, pinch thumb +
      index to press / select / capture, pinch thumb + middle finger to grab and move. Hands
-     have no stick, so use the menu for density.
+     have no stick, so use the menu for density. Use the menu like Quest's own: bring your
+     index fingertip to it and **tap** buttons, or slide along a slider. **Pinch** next to the
+     menu (not on a button) to grab it and move it with your hand.
    - Next to the controller the scanner gun shows **density, distance and spray size**.
    - Buttons still work: **A** send, **B** save on headset, **X** start/pause scan,
      **Y** reload the room.

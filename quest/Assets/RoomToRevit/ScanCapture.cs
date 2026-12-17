@@ -175,12 +175,13 @@ namespace RoomToRevit
         {
             if (OVRInput.GetDown(OVRInput.Button.Three)) // X
                 ToggleScanning();
-            if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick) && RoomModel.Mode == ScanMode.PointCloud) // left stick click
+            if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick, OVRInput.Controller.LTouch) && RoomModel.Mode == ScanMode.PointCloud) // left stick click
                 Clear();
 
             if (_gun == null) _gun = FindFirstObjectByType<ScannerGun>();
             bool gunFiring = _gun != null && _gun.Active && _gun.IsFiring;
-            if (gunFiring) Capture(_gun);
+            if (gunFiring && _gun.Erasing) EraseWithGun(_gun);
+            else if (gunFiring) Capture(_gun);
             else if (IsScanning) Capture(null);
             else if (_gun != null && _gun.Active && RoomModel.Mode == ScanMode.PointCloud)
                 Status = $"{_count:N0} points, {PhotoCount} photos. Aim the square and hold the trigger to scan.";
@@ -468,6 +469,51 @@ namespace RoomToRevit
             Array.Resize(ref _nrmSum, n);
             Array.Resize(ref _colSum, n);
             Array.Resize(ref _hits, n);
+        }
+
+        private float _nextErase;
+
+        /// <summary>Delete gun: removes the points inside the square, up to just behind the surface.</summary>
+        private void EraseWithGun(ScannerGun gun)
+        {
+            if (Time.time < _nextErase) return;
+            _nextErase = Time.time + 0.1f;
+            float reach = gun.Distance + 0.05f;
+            int removed = RemoveWhere(p => gun.Contains(p) && gun.DepthAlongAim(p) <= reach);
+            if (removed > 0) _previewDirty = true;
+            Status = $"Erasing: {_count:N0} points left.";
+        }
+
+        /// <summary>Removes every point the test says yes to. Returns how many.</summary>
+        public int RemoveWhere(Func<Vector3, bool> test)
+        {
+            var keep = new int[_count];
+            int n = 0;
+            for (int k = 0; k < _count; k++)
+            {
+                Vector3 p = _posSum[k] / _hits[k];
+                if (test(p)) { keep[k] = -1; continue; }
+                keep[k] = n;
+                if (n != k)
+                {
+                    _posSum[n] = _posSum[k]; _nrmSum[n] = _nrmSum[k]; _colSum[n] = _colSum[k]; _hits[n] = _hits[k];
+                }
+                n++;
+            }
+            int removed = _count - n;
+            if (removed == 0) return 0;
+            for (int k = n; k < _count; k++) { _posSum[k] = _nrmSum[k] = _colSum[k] = Vector3.zero; _hits[k] = 0; }
+            _count = n;
+            foreach (var d in _index)
+            {
+                var keys = new List<long>(d.Keys);
+                foreach (var key in keys)
+                {
+                    int nk = keep[d[key]];
+                    if (nk < 0) d.Remove(key); else d[key] = nk;
+                }
+            }
+            return removed;
         }
 
         public void Clear()

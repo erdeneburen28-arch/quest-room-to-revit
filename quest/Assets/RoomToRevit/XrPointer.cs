@@ -21,6 +21,8 @@ namespace RoomToRevit
         public static bool GripDown { get; private set; }
         public static Vector2 Stick { get; private set; }
         public static OVRInput.Controller Controller { get; private set; } = OVRInput.Controller.RTouch;
+        /// <summary>Tip of the pointing hand's index finger (hands only), for touching the menu.</summary>
+        public static Vector3? IndexTip { get; private set; }
 
         private static int _frame = -1;
         private static bool _pinchIndex, _pinchMiddle;
@@ -32,6 +34,7 @@ namespace RoomToRevit
             _frame = Time.frameCount;
             bool prevTrigger = Trigger, prevGrip = Grip;
             Valid = false;
+            IndexTip = null;
 
             var rig = Object.FindFirstObjectByType<OVRCameraRig>();
             if (rig == null) { Trigger = Grip = false; TriggerDown = GripDown = false; return; }
@@ -76,6 +79,20 @@ namespace RoomToRevit
                     Grip = _pinchMiddle && !_pinchIndex;
                     Stick = Vector2.zero;
                     Valid = true;
+
+                    // Index fingertip, from the hand skeleton (OpenXR: 26 joints, tip = 10; older: 24 bones, tip = 20).
+                    var bp = state.BonePositions;
+                    if (bp != null && bp.Length >= 24)
+                    {
+                        Vector3 local = bp[bp.Length >= 26 ? 10 : 20].FromFlippedZVector3f();
+                        Vector3 tip = ts.TransformPoint(local);
+                        if (Vector3.Distance(tip, Origin) > 0.35f) // given relative to the wrist
+                        {
+                            OVRPose root = state.RootPose.ToOVRPose();
+                            tip = ts.TransformPoint(root.position + root.orientation * local);
+                        }
+                        if (Vector3.Distance(tip, Origin) < 0.35f) IndexTip = tip;
+                    }
                     break;
                 }
             }

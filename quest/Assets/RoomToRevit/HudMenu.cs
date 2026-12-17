@@ -140,7 +140,7 @@ namespace RoomToRevit
             _cloudGroup = Group("Point cloud buttons");
             Section(_cloudGroup.transform, "SCAN", y);
             _gunBtn = Button(_cloudGroup.transform, "Scanner gun", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => { _gun?.Toggle(); _scan?.Pause(); });
-            _scanBtn = Button(_cloudGroup.transform, "Start scan", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => { if (_gun == null || !_gun.Enabled) _scan?.ToggleScanning(); });
+            _scanBtn = Button(_cloudGroup.transform, "Start scan", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => { if (_gun != null && _gun.Enabled) _gun.ToggleErase(); else _scan?.ToggleScanning(); });
             Button(_cloudGroup.transform, "Clear scan", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.Clear());
 
             _measureGroup = Group("Measure buttons");
@@ -458,8 +458,9 @@ namespace RoomToRevit
             _gunBtn?.SetOn(gunOn);
             if (_scanBtn != null && _scan != null)
             {
-                _scanBtn.SetLabel(gunOn ? "Hold trigger" : _scan.IsScanning ? "Pause scan" : (_scan.CellCount > 0 ? "Resume scan" : "Start scan"));
-                _scanBtn.SetOn(!gunOn && _scan.IsScanning);
+                // With the scanner gun on, this button switches the gun between spraying and deleting points.
+                _scanBtn.SetLabel(gunOn ? (_gun.Erasing ? "Gun: Delete" : "Gun: Spray") : _scan.IsScanning ? "Pause scan" : (_scan.CellCount > 0 ? "Resume scan" : "Start scan"));
+                _scanBtn.SetOn(gunOn ? _gun.Erasing : _scan.IsScanning);
             }
             if (_layers != null)
             {
@@ -513,6 +514,8 @@ namespace RoomToRevit
                 _laser.enabled = false; _dot.gameObject.SetActive(false); SetHover(null);
                 return;
             }
+
+            if (panelOn && HandleHandDirect()) return;
 
             Vector3 origin = XrPointer.Origin;
             Quaternion rot = XrPointer.Rotation;
@@ -638,6 +641,79 @@ namespace RoomToRevit
                 if (m.HasValue) { dist = m.Value; DrawLaser(origin, dir, dist, true); return; }
             }
             DrawLaser(origin, dir, dist, overUi || hitPick != null);
+        }
+
+        // ---------- Bare hands right at the menu (like Quest's own menus) ----------
+
+        private bool _touching, _handGrab;
+        private Vector3 _handGrabOffset;
+        private HudSlider _touchSlider;
+
+        /// <summary>
+        /// Index finger close to the menu: touch buttons and sliders directly.
+        /// Pinch (or middle-finger pinch) near the menu, not on a button: grab it and move it with your hand.
+        /// Returns true when the hand is busy with the menu (then the far laser is not used).
+        /// </summary>
+        private bool HandleHandDirect()
+        {
+            if (!XrPointer.IsHand || !XrPointer.IndexTip.HasValue) { _touching = false; _handGrab = false; _touchSlider = null; return false; }
+            Vector3 tip = XrPointer.IndexTip.Value;
+            var cam = Camera.main;
+
+            if (_handGrab)
+            {
+                if (XrPointer.Trigger || XrPointer.Grip)
+                {
+                    _panel.position = tip + _handGrabOffset;
+                    if (cam != null) FaceHead(cam.transform.position);
+                    PointerOverUi = true;
+                    _laser.enabled = false; _dot.gameObject.SetActive(false);
+                    return true;
+                }
+                _handGrab = false;
+                RememberFollowOffset();
+            }
+
+            Vector3 local = _panel.InverseTransformPoint(tip);
+            float depth = -local.z * _scale; // metres in front of the menu (front = towards you)
+            bool over = Mathf.Abs(local.x) < PanelW / 2 + 0.02f && Mathf.Abs(local.y) < PanelH / 2 + 0.02f;
+            if (!over || depth > 0.10f || depth < -0.05f) { _touching = false; _touchSlider = null; return false; }
+
+            PointerOverUi = true;
+            _laser.enabled = false;
+            Vector3 onPanel = _panel.TransformPoint(new Vector3(local.x, local.y, 0));
+            _dot.gameObject.SetActive(true);
+            _dot.position = onPanel;
+
+            // What is under the fingertip?
+            HudButton btn = null; HudSlider slider = null;
+            foreach (var h in Physics.RaycastAll(onPanel - _panel.forward * 0.05f, _panel.forward, 0.1f))
+            {
+                var b = h.collider.GetComponent<HudButton>();
+                if (b != null && b.gameObject.activeInHierarchy) btn = b;
+                var sl = h.collider.GetComponent<HudSlider>();
+                if (sl != null && sl.gameObject.activeInHierarchy) slider = sl;
+            }
+            SetHover(btn);
+
+            // Pinch near the menu but not on a control: grab it.
+            if ((XrPointer.TriggerDown || XrPointer.GripDown) && btn == null && slider == null && !_touching)
+            {
+                _handGrab = true;
+                _handGrabOffset = _panel.position - tip;
+                return true;
+            }
+
+            // Touch: press when the fingertip reaches the surface, release when it comes back.
+            if (!_touching && depth < 0.008f)
+            {
+                _touching = true;
+                if (slider != null) _touchSlider = slider;
+                else if (btn != null && btn != _handle && btn != _corner) btn.Click();
+            }
+            else if (_touching && depth > 0.02f) { _touching = false; _touchSlider = null; }
+            if (_touchSlider != null) _touchSlider.SetFromWorld(onPanel);
+            return true;
         }
 
         private void DrawLaser(Vector3 origin, Vector3 dir, float dist, bool onSomething)

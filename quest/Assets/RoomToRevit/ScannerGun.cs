@@ -18,6 +18,7 @@ namespace RoomToRevit
         static readonly Color Good = new Color(0.25f, 1f, 0.45f, 0.95f);
         static readonly Color Partly = new Color(1f, 0.7f, 0.2f, 0.95f);
         static readonly Color None = new Color(1f, 0.3f, 0.3f, 0.95f);
+        static readonly Color EraseColor = new Color(1f, 0.2f, 0.6f, 0.95f); // pink: delete gun
 
         [Tooltip("Half the square's opening angle, in degrees.")]
         public float halfAngle = 8f;
@@ -25,6 +26,12 @@ namespace RoomToRevit
         public float maxDistance = 4f;
 
         public bool Enabled { get; private set; } = true;
+        /// <summary>Delete gun: the trigger removes points instead of adding them.</summary>
+        public bool Erasing { get; private set; }
+        public void ToggleErase() { Erasing = !Erasing; XrPointer.Buzz(0.2f); }
+
+        /// <summary>How far a point is along the aim (metres).</summary>
+        public float DepthAlongAim(Vector3 p) => Vector3.Dot(p - _origin, _rot * Vector3.forward);
         /// <summary>On, in point cloud mode, with a controller.</summary>
         public bool Active { get; private set; }
         /// <summary>Trigger held while aiming at the room (not at the menu).</summary>
@@ -112,7 +119,7 @@ namespace RoomToRevit
         {
             XrPointer.Update();
             Active = Enabled && RoomModel.Mode == ScanMode.PointCloud && XrPointer.Valid;
-            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); _labelBack.gameObject.SetActive(false); IsFiring = false; _haveSurface = false; return; }
+            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); _labelBack.gameObject.SetActive(false); IsFiring = false; _haveSurface = false; UpdateSound(); return; }
             if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
             if (_raycaster == null) _raycaster = FindFirstObjectByType<EnvironmentRaycastManager>();
 
@@ -141,6 +148,9 @@ namespace RoomToRevit
                 if (stick.magnitude < 0.3f) _stickWasCentred = true;
             }
             IsFiring = !overUi && XrPointer.Trigger;
+            // Right stick click switches spray / delete.
+            if (!XrPointer.IsHand && OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick, XrPointer.Controller)) ToggleErase();
+            UpdateSound();
 
             // Measure the surface with 5 rays inside the square and take the middle value:
             // one noisy ray can't make the square jump.
@@ -189,7 +199,7 @@ namespace RoomToRevit
                 Corners[i] = _origin + d * along;
             }
 
-            Color c = hits == 5 ? Good : hits > 0 ? Partly : None;
+            Color c = Erasing ? EraseColor : hits == 5 ? Good : hits > 0 ? Partly : None;
             if (IsFiring) c = Color.Lerp(c, Color.white, 0.35f);
             _square.enabled = true;
             _square.startColor = _square.endColor = c;
@@ -209,7 +219,7 @@ namespace RoomToRevit
             _label.characterSize = 0.0009f;
             _label.color = Color.white;
             float spray = SpraySize * 100f;
-            _label.text = (_scan != null ? $"Density   {_scan.DensityLabel}\n" : "")
+            _label.text = (Erasing ? "DELETE GUN\n" : "") + (_scan != null ? $"Density   {_scan.DensityLabel}\n" : "")
                         + (_haveSurface ? $"Distance  {_dist:0.00} m\n" : "Distance  --\n")
                         + $"Spray  {spray:0} x {spray:0} cm";
 
@@ -227,6 +237,57 @@ namespace RoomToRevit
             _labelBack.rotation = _label.transform.rotation;
             _labelBack.position = tb.center + _label.transform.forward * 0.002f;
             _labelBack.localScale = new Vector3(w * 2 + 0.012f, h * 2 + 0.008f, 1);
+        }
+
+        // ---------- Spray sound ----------
+
+        private AudioSource _audio;
+        private static AudioClip _spray;
+
+        private void UpdateSound()
+        {
+            if (_audio == null)
+            {
+                var go = new GameObject("Scanner sound");
+                _audio = go.AddComponent<AudioSource>();
+                _audio.clip = SprayClip();
+                _audio.loop = true;
+                _audio.playOnAwake = false;
+                _audio.spatialBlend = 1f;      // comes from the controller
+                _audio.minDistance = 0.3f;
+                _audio.volume = 0.35f;
+            }
+            _audio.transform.position = XrPointer.Origin;
+            bool on = Active && IsFiring;
+            if (on)
+            {
+                _audio.pitch = Erasing ? 0.6f : 1f; // deeper hiss for delete
+                if (!_audio.isPlaying) _audio.Play();
+            }
+            else if (_audio.isPlaying) _audio.Stop();
+        }
+
+        /// <summary>A spray-can hiss, made from filtered noise (no sound file needed).</summary>
+        private static AudioClip SprayClip()
+        {
+            if (_spray != null) return _spray;
+            const int rate = 44100, len = rate; // 1 s loop
+            var data = new float[len];
+            var rnd = new System.Random(7);
+            float lp = 0, prev = 0;
+            for (int i = 0; i < len; i++)
+            {
+                float white = (float)(rnd.NextDouble() * 2 - 1);
+                lp += 0.35f * (white - lp);        // soften the top
+                float hp = lp - prev; prev = lp;   // remove the rumble: hiss
+                float wobble = 0.85f + 0.15f * Mathf.Sin(2 * Mathf.PI * 7f * i / rate);
+                data[i] = hp * 1.6f * wobble;
+            }
+            // Fade the loop seam.
+            for (int i = 0; i < 400; i++) { float t = i / 400f; data[i] *= t; data[len - 1 - i] *= t; }
+            _spray = AudioClip.Create("spray", len, 1, rate, false);
+            _spray.SetData(data, 0);
+            return _spray;
         }
 
         private void StopBuzz()
