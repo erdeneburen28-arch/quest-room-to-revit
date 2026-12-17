@@ -1,0 +1,5 @@
+yolov9.sentis and yolo_classes.txt: YOLOv9 object detector (80 everyday object types),
+converted for Unity Inference Engine. Taken from Meta's Unity-PassthroughCameraApiSamples
+(Assets/PassthroughCameraApiSamples/MultiObjectDetection/SentisInference/Model), where these
+files are licensed under the MIT License of https://github.com/MultimediaTechLab/YOLO
+(see https://github.com/MultimediaTechLab/YOLO/blob/main/LICENSE).

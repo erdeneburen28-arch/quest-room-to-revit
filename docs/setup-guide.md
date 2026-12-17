@@ -78,13 +78,16 @@ If step 4 fails, copy the red error text and send it.
    - **Point cloud**: the right controller is a **scanner gun**. It shows a square on the
      room (green = can measure there, red = can't). Hold the **trigger** and only what is
      inside the square is captured. Right stick left/right makes the square smaller/bigger;
-     flick it forward/back for more/fewer points (Low 2 cm ... Max 0.6 cm, shown above the square).
+     flick it forward/back for more/fewer points (30, 20, 15, 10, 5, 3, 2, 1.5, 1 cm, 5 mm).
      Turn **Scanner gun** off in the menu to use **Start scan** instead, which captures
      everything you look at. Scan from about 1 to 3 m away. Coloured dots show what is captured, and sharp
      camera photos are kept for the texture. **Send to Revit** sends only the dots and photos:
      Revit adds the point cloud and mesh and saves a photo-textured OBJ, without touching
      the model.
    - The first scan asks for camera access: allow it.
+   - **AI finder** (button at the top of the menu): while you look around, an AI on the
+     headset (offline) recognises chairs, sofas, beds, tables, TVs, plants, toilets, sinks,
+     fridges and ovens, labels them, and adds them to the Revit model as furniture.
    - **Bare hands** work too (put the controllers down): point with your hand, pinch thumb +
      index to press / select / capture, pinch thumb + middle finger to grab and move. Hands
      have no stick, so use the menu for density.

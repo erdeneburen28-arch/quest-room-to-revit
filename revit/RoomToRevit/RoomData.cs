@@ -32,7 +32,7 @@ namespace RoomToRevit
     public class FurnitureData
     {
         public string id;
-        public string kind;     // desk, table, chair, sofa, storage, bed, screen, lamp, plant, other
+        public string kind;     // desk, table, chair, sofa, storage, bed, screen, lamp, plant, toilet, sink, fridge, appliance, other
         public Pt3 center;      // centre of the bottom face
         public double width;    // along the angle direction
         public double depth;

@@ -29,12 +29,17 @@ namespace RoomToRevit
             ["bed"] = new[] { "Bed" },
             ["screen"] = new[] { "Television", "TV", "Monitor" },
             ["plant"] = new[] { "Plant" },
+            ["toilet"] = new[] { "Toilet", "Water Closet", "WC" },
+            ["sink"] = new[] { "Sink", "Lavatory", "Basin" },
+            ["fridge"] = new[] { "Refrigerator", "Fridge" },
+            ["appliance"] = new[] { "Range", "Oven", "Microwave", "Appliance" },
         };
 
         private static readonly BuiltInCategory[] Cats =
         {
             BuiltInCategory.OST_Furniture, BuiltInCategory.OST_FurnitureSystems,
             BuiltInCategory.OST_Casework, BuiltInCategory.OST_Planting, BuiltInCategory.OST_SpecialityEquipment,
+            BuiltInCategory.OST_PlumbingFixtures,
         };
 
         private static readonly HashSet<string> TriedLoading = new HashSet<string>();
@@ -123,7 +128,8 @@ namespace RoomToRevit
                     foreach (var f in Directory.EnumerateFiles(root, "*.rfa", SearchOption.AllDirectories))
                     {
                         string dir = f.ToLowerInvariant();
-                        if (dir.Contains("furniture") || dir.Contains("casework") || dir.Contains("planting") || dir.Contains("specialty"))
+                        if (dir.Contains("furniture") || dir.Contains("casework") || dir.Contains("planting") || dir.Contains("specialty")
+                            || dir.Contains("plumbing"))
                             files.Add(f);
                     }
                 }

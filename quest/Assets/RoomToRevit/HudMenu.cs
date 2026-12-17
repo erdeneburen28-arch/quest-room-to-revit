@@ -66,6 +66,8 @@ namespace RoomToRevit
         public static bool PointerOverUi { get; private set; }
 
         private ScannerGun _gun;
+        private ObjectDetector _ai;
+        private HudButton _aiBtn;
         private HudButton _gunBtn, _densityBtn;
         private HudSlider _sizeSlider, _activeSlider;
         private GameObject _pointsGroup;
@@ -78,6 +80,7 @@ namespace RoomToRevit
             if (FindFirstObjectByType<RoomModel>() == null) gameObject.AddComponent<RoomModel>();
             if (FindFirstObjectByType<ModelEditor>() == null) gameObject.AddComponent<ModelEditor>();
             if (FindFirstObjectByType<ScannerGun>() == null) gameObject.AddComponent<ScannerGun>();
+            if (FindFirstObjectByType<ObjectDetector>() == null) gameObject.AddComponent<ObjectDetector>();
         }
 
         private void Start()
@@ -87,6 +90,7 @@ namespace RoomToRevit
             _layers = FindFirstObjectByType<LayerView>();
             _editor = FindFirstObjectByType<ModelEditor>();
             _gun = FindFirstObjectByType<ScannerGun>();
+            _ai = FindFirstObjectByType<ObjectDetector>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _follow = PlayerPrefs.GetInt(FollowKey, 0) == 1;
             BuildPanel();
@@ -110,6 +114,7 @@ namespace RoomToRevit
             float top = PanelH / 2 - 0.04f;
             Text(_panel, "Room to Revit", new Vector3(-PanelW / 2 + 0.025f, top, -0.001f), 0.0016f * 1.3f, TextColor, TextAnchor.UpperLeft, FontStyle.Bold);
             _pinBtn = Button(_panel, "Fixed in room", PanelW / 2 - 0.025f - 0.055f, top - 0.012f, 0.11f, 0.03f, ToggleFollow);
+            _aiBtn = Button(_panel, "AI finder", PanelW / 2 - 0.025f - 0.11f - 0.01f - 0.04f, top - 0.012f, 0.08f, 0.03f, () => _ai?.Toggle());
             _status = Text(_panel, "", new Vector3(-PanelW / 2 + 0.025f, top - 0.035f, -0.001f), 0.0011f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
 
             // Mode tabs
@@ -123,7 +128,7 @@ namespace RoomToRevit
             Section(_modelGroup.transform, "ROOM", y);
             Button(_modelGroup.transform, "Scan room", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _sender?.ScanRoom());
             Button(_modelGroup.transform, "Reload room", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _sender?.ReloadRoom());
-            Button(_modelGroup.transform, "Undo all edits", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => FindFirstObjectByType<RoomModel>()?.ResetFromRoom());
+            Button(_modelGroup.transform, "Undo all edits", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => { _ai?.Forget(); FindFirstObjectByType<RoomModel>()?.ResetFromRoom(); });
 
             _cloudGroup = Group("Point cloud buttons");
             Section(_cloudGroup.transform, "SCAN", y);
@@ -147,7 +152,7 @@ namespace RoomToRevit
             y -= 0.095f;
             _pointsGroup = Group("Point options");
             Section(_pointsGroup.transform, "POINTS", y);
-            _densityBtn = Button(_pointsGroup.transform, "Normal (1.5 cm)", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.CycleDensity());
+            _densityBtn = Button(_pointsGroup.transform, "Density 1.5 cm", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.CycleDensity());
             _sizeSlider = Slider(_pointsGroup.transform, (Col(1, 3) + Col(2, 3)) / 2, y - 0.035f, ColW(3) * 2 + 0.01f,
                 0.003f, 0.04f, _scan != null ? _scan.PointSize : 0.015f, v => { if (_scan != null) _scan.PointSize = v; },
                 v => $"Dot size: {v * 1000:0} mm");
@@ -401,14 +406,16 @@ namespace RoomToRevit
             {
                 string s = _sender != null ? _sender.StatusText : "";
                 if (RoomModel.Mode == ScanMode.PointCloud && _scan != null && _scan.Status != "") s += "\n" + _scan.Status;
+                if (_ai != null && _ai.Status != "") s += "\n" + _ai.Status;
                 _status.text = Wrap(s, 70);
             }
+            _aiBtn?.SetOn(_ai != null && _ai.Enabled);
             if (_pinBtn != null)
             {
                 _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
                 _pinBtn.SetOn(_follow);
             }
-            if (_densityBtn != null && _scan != null) _densityBtn.SetLabel(_scan.DensityLabel);
+            if (_densityBtn != null && _scan != null) _densityBtn.SetLabel("Density " + _scan.DensityLabel);
             bool gunOn = _gun != null && _gun.Enabled;
             _gunBtn?.SetOn(gunOn);
             if (_scanBtn != null && _scan != null)

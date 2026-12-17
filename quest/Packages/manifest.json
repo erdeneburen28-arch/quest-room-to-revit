@@ -43,6 +43,7 @@
                          "com.unity.modules.xr":  "1.0.0",
                          "com.meta.xr.sdk.core":  "210.0.0",
                          "com.meta.xr.mrutilitykit":  "210.0.0",
+                         "com.unity.ai.inference":  "2.2.1",
                          "com.unity.xr.management":  "4.6.1",
                          "com.unity.xr.openxr":  "1.18.1"
                      },

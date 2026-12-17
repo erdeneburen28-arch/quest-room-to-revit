@@ -59,15 +59,15 @@ namespace RoomToRevit
 
         // ---------- Density and point size ----------
 
-        // Spacing between points (metres) and camera rays per frame, from lowest to highest density.
-        static readonly float[] DensityCell = { 0.020f, 0.015f, 0.010f, 0.008f, 0.006f };
-        static readonly int[] DensityRaysX = { 32, 40, 56, 64, 72 };
-        static readonly string[] DensityName = { "Low", "Normal", "High", "Very high", "Max" };
-        public const int DensityLevels = 5;
+        // Spacing between points (metres) and camera rays per frame, from coarsest to finest.
+        static readonly float[] DensityCell = { 0.30f, 0.20f, 0.15f, 0.10f, 0.05f, 0.03f, 0.02f, 0.015f, 0.010f, 0.005f };
+        static readonly int[] DensityRaysX = { 20, 20, 24, 24, 28, 32, 36, 40, 56, 80 };
+        public const int DensityLevels = 10;
+        const int DefaultDensity = 7; // 1.5 cm
 
-        /// <summary>0 = Low (2 cm) ... 4 = Max (0.6 cm). The depth sensor's own detail is coarser
-        /// than the top levels, so they mostly help close up, within about 1 m.</summary>
-        public int Density { get; private set; } = 1;
+        /// <summary>0 = 30 cm (coarsest) ... 9 = 5 mm (finest). The depth sensor's own detail is
+        /// coarser than the finest steps, so they mostly help close up, within about 1 m.</summary>
+        public int Density { get; private set; } = DefaultDensity;
 
         public void SetDensity(int level)
         {
@@ -75,12 +75,12 @@ namespace RoomToRevit
             cellSize = DensityCell[Density];
             raysAcross = DensityRaysX[Density];
             raysDown = raysAcross * 3 / 4;
-            PlayerPrefs.SetInt("r2r_density2", Density);
+            PlayerPrefs.SetInt("r2r_density3", Density);
         }
 
         public void CycleDensity() => SetDensity((Density + 1) % DensityLevels);
 
-        public string DensityLabel => $"{DensityName[Density]} ({DensityCell[Density] * 100:0.#} cm)";
+        public string DensityLabel => DensityCell[Density] < 0.01f ? $"{DensityCell[Density] * 1000:0} mm" : $"{DensityCell[Density] * 100:0.#} cm";
 
         /// <summary>How big each dot is drawn in the headset, in metres (display only; the data is the same).</summary>
         public float PointSize
@@ -120,11 +120,13 @@ namespace RoomToRevit
 
         // Cell storage (struct-of-arrays, grows as needed)
         // One cell grid per density level, so a finer scan adds detail on top of a coarser one.
-        private readonly Dictionary<long, int>[] _index =
+        private readonly Dictionary<long, int>[] _index = NewIndex();
+        private static Dictionary<long, int>[] NewIndex()
         {
-            new Dictionary<long, int>(), new Dictionary<long, int>(), new Dictionary<long, int>(),
-            new Dictionary<long, int>(), new Dictionary<long, int>(),
-        };
+            var d = new Dictionary<long, int>[DensityLevels];
+            for (int i = 0; i < d.Length; i++) d[i] = new Dictionary<long, int>();
+            return d;
+        }
         private Vector3[] _posSum = new Vector3[65536];
         private Vector3[] _nrmSum = new Vector3[65536];
         private Vector3[] _colSum = new Vector3[65536];
@@ -135,7 +137,7 @@ namespace RoomToRevit
         {
             // Saved settings, read early so the menu shows them.
             _pointSize = PlayerPrefs.GetFloat("r2r_point_size", 0.015f);
-            SetDensity(PlayerPrefs.GetInt("r2r_density2", 1));
+            SetDensity(PlayerPrefs.GetInt("r2r_density3", DefaultDensity));
         }
 
         private void Start()

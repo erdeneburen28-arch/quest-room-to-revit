@@ -27,7 +27,7 @@ namespace RoomToRevit
         }
 
         public static readonly string[] FurnitureKinds =
-            { "desk", "table", "chair", "sofa", "storage", "bed", "screen", "lamp", "plant", "other" };
+            { "desk", "table", "chair", "sofa", "storage", "bed", "screen", "lamp", "plant", "toilet", "sink", "fridge", "appliance", "other" };
         public static readonly string[] OpeningKinds = { "door", "window" };
 
         /// <summary>Current model in Revit axes (metres), or null before the room is loaded.</summary>
@@ -81,6 +81,28 @@ namespace RoomToRevit
             Data.furniture = Array.FindAll(Data.furniture, f => f.id != id);
             if (wall) Data.floorOutline = new Pt2[0]; // Revit redraws the floor from the walls
             MarkEdited(true);
+        }
+
+        /// <summary>
+        /// Adds a piece of furniture found by the AI, unless the room already has one of that
+        /// kind there (from room setup or an earlier find). Returns its id, or null if skipped.
+        /// </summary>
+        public string AddFound(FurnitureData f)
+        {
+            if (Data == null) return null;
+            foreach (var e in Data.furniture ?? new FurnitureData[0])
+            {
+                float d = new Vector2(e.center.x - f.center.x, e.center.y - f.center.y).magnitude;
+                float reach = Mathf.Max(0.4f, Mathf.Max(e.width, e.depth) * 0.6f);
+                if (d < reach && (e.kind == f.kind || !(e.id ?? "").StartsWith("A"))) return null;
+            }
+            int n = 1;
+            while (Furniture("A" + n) != null) n++;
+            f.id = "A" + n;
+            var list = new List<FurnitureData>(Data.furniture ?? new FurnitureData[0]) { f };
+            Data.furniture = list.ToArray();
+            MarkEdited(true);
+            return f.id;
         }
 
         /// <summary>The next kind in the list (door -> window, desk -> table -> chair ...).</summary>
