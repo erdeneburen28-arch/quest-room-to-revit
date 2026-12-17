@@ -119,7 +119,12 @@ namespace RoomToRevit
         private readonly System.Random _rand = new System.Random();
 
         // Cell storage (struct-of-arrays, grows as needed)
-        private readonly Dictionary<long, int> _index = new Dictionary<long, int>();
+        // One cell grid per density level, so a finer scan adds detail on top of a coarser one.
+        private readonly Dictionary<long, int>[] _index =
+        {
+            new Dictionary<long, int>(), new Dictionary<long, int>(), new Dictionary<long, int>(),
+            new Dictionary<long, int>(), new Dictionary<long, int>(),
+        };
         private Vector3[] _posSum = new Vector3[65536];
         private Vector3[] _nrmSum = new Vector3[65536];
         private Vector3[] _colSum = new Vector3[65536];
@@ -419,15 +424,26 @@ namespace RoomToRevit
             return n;
         }
 
+        /// <summary>
+        /// Adds one measured point at the current density.
+        ///  - Spot already scanned at this density: averaged into that point (more accurate, no new point).
+        ///  - Spot already scanned at a finer density: ignored (it already has more detail).
+        ///  - Otherwise (new spot, or only coarser so far): a new point at this density.
+        /// So rescanning a wall at the same or lower density adds nothing, and a finer pass adds detail.
+        /// </summary>
         private void Add(Vector3 p, Vector3 n, Color32 c)
         {
-            long key = Key(p);
-            if (!_index.TryGetValue(key, out int k))
+            int level = Density;
+            for (int finer = DensityLevels - 1; finer > level; finer--)
+                if (_index[finer].Count > 0 && _index[finer].ContainsKey(Key(p, DensityCell[finer]))) return;
+
+            long key = Key(p, DensityCell[level]);
+            if (!_index[level].TryGetValue(key, out int k))
             {
                 if (_count >= maxCells) return;
                 if (_count == _posSum.Length) Grow();
                 k = _count++;
-                _index[key] = k;
+                _index[level][key] = k;
             }
             _posSum[k] += p;
             _nrmSum[k] += n;
@@ -435,11 +451,11 @@ namespace RoomToRevit
             _hits[k]++;
         }
 
-        private long Key(Vector3 p)
+        private static long Key(Vector3 p, float cell)
         {
-            long x = (long)Mathf.FloorToInt(p.x / cellSize) + (1 << 20);
-            long y = (long)Mathf.FloorToInt(p.y / cellSize) + (1 << 20);
-            long z = (long)Mathf.FloorToInt(p.z / cellSize) + (1 << 20);
+            long x = (long)Mathf.FloorToInt(p.x / cell) + (1 << 20);
+            long y = (long)Mathf.FloorToInt(p.y / cell) + (1 << 20);
+            long z = (long)Mathf.FloorToInt(p.z / cell) + (1 << 20);
             return (x << 42) | (y << 21) | z;
         }
 
@@ -454,7 +470,7 @@ namespace RoomToRevit
 
         public void Clear()
         {
-            _index.Clear();
+            foreach (var d in _index) d.Clear();
             _count = 0;
             Array.Clear(_posSum, 0, _posSum.Length);
             Array.Clear(_nrmSum, 0, _nrmSum.Length);
