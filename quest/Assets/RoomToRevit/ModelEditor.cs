@@ -1,5 +1,7 @@
 // Shows the Revit model (walls, doors, windows, furniture) over your real room and lets you fix it
 // with the controller, the way objects work elsewhere on Quest:
+// (With bare hands: pinch thumb + index = trigger, pinch thumb + middle = grip; no stick, so use
+//  the menu's Lower / Taller / Turn buttons and the size buttons.)
 //   Point + trigger           select an element (point at empty space + trigger = deselect)
 //   Point + hold grip         grab it and move it; twist your wrist to turn furniture
 //     while grabbing: stick up/down pushes it away / pulls it closer, stick left/right turns it
@@ -168,7 +170,7 @@ namespace RoomToRevit
         // ---------- Controller ----------
 
         /// <summary>Called by the menu every frame in Revit model mode. Returns the laser length while grabbing.</summary>
-        public float? HandlePointer(Ray ray, ModelPick hit, float hitDist, OVRInput.Controller ctrl, bool overUi, Quaternion ctrlRot)
+        public float? HandlePointer(Ray ray, ModelPick hit, float hitDist, bool overUi, Quaternion ctrlRot)
         {
             if (_model == null || _model.Data == null || !_visible) return null;
             string hoverId = overUi || hit == null ? null : hit.Id;
@@ -176,41 +178,30 @@ namespace RoomToRevit
 
             if (_grabbing)
             {
-                if (!OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, ctrl)) { _grabbing = false; _model.MarkEdited(false); return null; }
-                Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl);
+                if (!XrPointer.Grip) { _grabbing = false; _model.MarkEdited(false); return null; }
+                Vector2 stick = XrPointer.Stick;
                 if (Mathf.Abs(stick.y) > 0.25f) _grabDist = Mathf.Clamp(_grabDist + stick.y * 1.5f * Time.deltaTime, 0.2f, 8f);
                 float extraTurn = Mathf.Abs(stick.x) > 0.25f ? stick.x * 90f * Time.deltaTime : 0f;
                 DragTo(ray.GetPoint(_grabDist), ctrlRot.eulerAngles.y, extraTurn);
                 return _grabDist;
             }
 
-            if (!overUi && OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, ctrl))
+            if (!overUi && XrPointer.TriggerDown)
             {
                 Select(hoverId);
-                Buzz(ctrl);
+                XrPointer.Buzz();
             }
-            if (!overUi && hoverId != null && OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger, ctrl))
+            if (!overUi && hoverId != null && XrPointer.GripDown)
             {
                 Select(hoverId);
                 StartGrab(ray.GetPoint(hitDist), hitDist, ctrlRot.eulerAngles.y);
-                Buzz(ctrl);
+                XrPointer.Buzz();
                 return hitDist;
             }
-            if (_selected != null) Resize(OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl));
+            if (_selected != null) Resize(XrPointer.Stick);
             return null;
         }
 
-        private void Buzz(OVRInput.Controller ctrl)
-        {
-            OVRInput.SetControllerVibration(0.3f, 0.15f, ctrl);
-            Invoke(nameof(StopBuzz), 0.05f);
-        }
-
-        private void StopBuzz()
-        {
-            OVRInput.SetControllerVibration(0, 0, OVRInput.Controller.RTouch);
-            OVRInput.SetControllerVibration(0, 0, OVRInput.Controller.LTouch);
-        }
 
         public void Select(string id)
         {

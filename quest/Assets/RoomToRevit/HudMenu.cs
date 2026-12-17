@@ -164,7 +164,7 @@ namespace RoomToRevit
             Button(_editGroup.transform, "Delete", Col(4, 5), by, bw, bh, () => _editor?.DeleteSelected());
             _editHint = Text(_editGroup.transform, "", new Vector3(-PanelW / 2 + 0.025f, by - 0.04f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
 
-            Text(_panel, "Grip anywhere: move.  Corner: resize.  ≡ button: bring here / hide", new Vector3(0, -PanelH / 2 + 0.016f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+            Text(_panel, "Grip (or middle-finger pinch) anywhere: move.  Corner: resize.  ≡: bring here / hide", new Vector3(0, -PanelH / 2 + 0.016f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
 
             // Resize handle, bottom right corner
             _corner = Button(_panel, "", PanelW / 2 - 0.018f, -PanelH / 2 + 0.018f, 0.022f, 0.022f, null);
@@ -460,19 +460,16 @@ namespace RoomToRevit
         {
             bool panelOn = _panel.gameObject.activeSelf;
             bool modelMode = RoomModel.Mode == ScanMode.Model && _editor != null && _editor.Visible;
-            var ctrl = OVRInput.Controller.RTouch;
-            if (!OVRInput.IsControllerConnected(ctrl)) ctrl = OVRInput.Controller.LTouch;
-            var rig = FindFirstObjectByType<OVRCameraRig>();
+            XrPointer.Update();
             PointerOverUi = _dragging || _resizing;
-            if ((!panelOn && !modelMode) || rig == null || !OVRInput.IsControllerConnected(ctrl))
+            if ((!panelOn && !modelMode) || !XrPointer.Valid)
             {
                 _laser.enabled = false; _dot.gameObject.SetActive(false); SetHover(null);
                 return;
             }
 
-            Transform ts = rig.trackingSpace;
-            Vector3 origin = ts.TransformPoint(OVRInput.GetLocalControllerPosition(ctrl));
-            Quaternion rot = ts.rotation * OVRInput.GetLocalControllerRotation(ctrl);
+            Vector3 origin = XrPointer.Origin;
+            Quaternion rot = XrPointer.Rotation;
             Vector3 dir = rot * Vector3.forward;
             var ray = new Ray(origin, dir);
 
@@ -480,7 +477,7 @@ namespace RoomToRevit
             if (_activeSlider != null)
             {
                 PointerOverUi = true;
-                if (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, ctrl))
+                if (XrPointer.Trigger)
                 {
                     if (new Plane(-_panel.forward, _panel.position).Raycast(ray, out float sd))
                     {
@@ -495,13 +492,12 @@ namespace RoomToRevit
             // Moving or resizing the menu
             if (_dragging || _resizing)
             {
-                var held = _dragWithGrip ? OVRInput.Button.PrimaryHandTrigger : OVRInput.Button.PrimaryIndexTrigger;
-                if (OVRInput.Get(held, ctrl))
+                if (_dragWithGrip ? XrPointer.Grip : XrPointer.Trigger)
                 {
                     var cam = Camera.main;
                     if (_dragging)
                     {
-                        Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl);
+                        Vector2 stick = XrPointer.Stick;
                         if (Mathf.Abs(stick.y) > 0.25f) _dragDist = Mathf.Clamp(_dragDist + stick.y * Time.deltaTime, 0.25f, 3f);
                         if (Mathf.Abs(stick.x) > 0.25f) SetScale(_scale * (1f + stick.x * Time.deltaTime));
                         if (cam != null) FaceHead(cam.transform.position);
@@ -547,11 +543,11 @@ namespace RoomToRevit
             PointerOverUi = overUi;
 
             SetHover(hitBtn);
-            bool click = OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, ctrl);
-            bool grip = OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger, ctrl);
+            bool click = XrPointer.TriggerDown;
+            bool grip = XrPointer.GripDown;
             if (hitSlider != null && click)
             {
-                Buzz(ctrl);
+                XrPointer.Buzz();
                 _activeSlider = hitSlider;
                 hitSlider.SetFromWorld(ray.GetPoint(btnDist));
                 DrawLaser(origin, dir, btnDist, true);
@@ -560,7 +556,7 @@ namespace RoomToRevit
             if (overUi && (grip || (click && (hitBtn == null || hitBtn == _handle))))
             {
                 // Grab the menu: grip anywhere on it, or trigger on the top bar / an empty part.
-                Buzz(ctrl);
+                XrPointer.Buzz();
                 _dragging = true;
                 _dragWithGrip = grip;
                 _dragDist = dist;
@@ -570,7 +566,7 @@ namespace RoomToRevit
             }
             if (hitBtn == _corner && click)
             {
-                Buzz(ctrl);
+                XrPointer.Buzz();
                 _resizing = true;
                 _dragWithGrip = false;
                 _dragDist = dist;
@@ -581,13 +577,13 @@ namespace RoomToRevit
             }
             if (hitBtn != null && click)
             {
-                Buzz(ctrl);
+                XrPointer.Buzz();
                 hitBtn.Click();
             }
 
             if (modelMode)
             {
-                float? grab = _editor.HandlePointer(ray, hitPick, pickDist, ctrl, overUi, rot);
+                float? grab = _editor.HandlePointer(ray, hitPick, pickDist, overUi, rot);
                 if (grab.HasValue) dist = grab.Value;
             }
             DrawLaser(origin, dir, dist, overUi || hitPick != null);
@@ -606,12 +602,6 @@ namespace RoomToRevit
         {
             _scale = Mathf.Clamp(s, MinScale, MaxScale);
             _panel.localScale = Vector3.one * _scale;
-        }
-
-        private void Buzz(OVRInput.Controller ctrl)
-        {
-            OVRInput.SetControllerVibration(0.3f, 0.2f, ctrl);
-            Invoke(nameof(StopBuzz), 0.05f);
         }
 
         private void StopBuzz()

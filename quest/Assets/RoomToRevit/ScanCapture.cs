@@ -538,12 +538,30 @@ namespace RoomToRevit
 
             var r = go.GetComponent<ParticleSystemRenderer>();
             PreviewRenderer = r;
-            Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit")
-                        ?? Shader.Find("Particles/Standard Unlit")
-                        ?? Shader.Find("Sprites/Default");
-            if (sh != null) r.sharedMaterial = new Material(sh);
+            // Round dots: the same flat quads as before, with a soft-edged circle texture on them,
+            // so drawing costs the same as square dots.
+            Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Particles/Standard Unlit");
+            if (sh != null) r.sharedMaterial = new Material(sh) { mainTexture = DotTexture() };
             r.renderMode = ParticleSystemRenderMode.Billboard;
             r.minParticleSize = 0f;
+        }
+
+        private static Texture2D DotTexture()
+        {
+            const int n = 32;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var px = new Color32[n * n];
+            float r = n / 2f;
+            for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float d = Mathf.Sqrt((x + 0.5f - r) * (x + 0.5f - r) + (y + 0.5f - r) * (y + 0.5f - r));
+                byte a = (byte)(Mathf.Clamp01(r - d) * 255); // 1-pixel soft edge
+                px[y * n + x] = new Color32(255, 255, 255, a);
+            }
+            tex.SetPixels32(px);
+            tex.Apply(true);
+            return tex;
         }
 
         private ParticleSystem.Particle[] _particles;

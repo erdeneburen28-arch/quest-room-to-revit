@@ -85,6 +85,10 @@ If step 4 fails, copy the red error text and send it.
      Revit adds the point cloud and mesh and saves a photo-textured OBJ, without touching
      the model.
    - The first scan asks for camera access: allow it.
+   - **Bare hands** work too (put the controllers down): point with your hand, pinch thumb +
+     index to press / select / capture, pinch thumb + middle finger to grab and move. Hands
+     have no stick, so use the menu for density.
+   - Next to the controller the scanner gun shows **density, distance and spray size**.
    - Buttons still work: **A** send, **B** save on headset, **X** start/pause scan,
      **Y** reload the room.
    - If the PC is never found, type the PC address shown in Revit into **Pc Address** on the

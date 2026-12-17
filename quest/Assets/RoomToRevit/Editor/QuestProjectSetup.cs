@@ -216,7 +216,7 @@ namespace RoomToRevit.EditorTools
             cfg.anchorSupport = OVRProjectConfig.AnchorSupport.Enabled;
             // Adds horizonos.permission.HEADSET_CAMERA to the Android manifest (needs passthrough support).
             cfg.isPassthroughCameraAccessEnabled = true;
-            cfg.handTrackingSupport = OVRProjectConfig.HandTrackingSupport.ControllersOnly;
+            cfg.handTrackingSupport = OVRProjectConfig.HandTrackingSupport.ControllersAndHands; // bare hands can use the app too
             OVRProjectConfig.CommitProjectConfig(cfg);
             Log("Meta config: passthrough required, scene required (USE_SCENE permission), anchors enabled.");
         }

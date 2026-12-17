@@ -3,7 +3,9 @@
 // exactly what goes into the point cloud.
 //   Square colour: green = the headset can measure there, orange = partly, red = nothing
 //   Right stick left / right = smaller / bigger square
-//   Right stick forward / back = more / fewer points (density), shown next to the square
+//   Right stick forward / back = more / fewer points (density)
+// Numbers next to the controller: density, distance to the surface, size of the square.
+// With bare hands: pinch thumb + index to capture; change density with the menu button.
 // The menu button "Scanner gun" switches it off; then Start scan captures everything in view.
 using UnityEngine;
 using Meta.XR;
@@ -81,24 +83,37 @@ namespace RoomToRevit
             return Mathf.Abs(l.x / l.z) <= t && Mathf.Abs(l.y / l.z) <= t;
         }
 
+        // Smoothed state, so the square sits still instead of jittering with depth noise.
+        private bool _haveSurface;
+        private float _dist = 1.5f;
+        private Vector3 _normal = Vector3.back;
+        private Vector3 _smoothOrigin;
+        private Quaternion _smoothRot = Quaternion.identity;
+
+        public float Distance => _dist;
+        /// <summary>Width of the square on the surface, in metres.</summary>
+        public float SpraySize => 2f * _dist * Mathf.Tan(halfAngle * Mathf.Deg2Rad);
+
         private void Update()
         {
-            var rig = FindFirstObjectByType<OVRCameraRig>();
-            var ctrl = OVRInput.Controller.RTouch;
-            if (!OVRInput.IsControllerConnected(ctrl)) ctrl = OVRInput.Controller.LTouch;
-            Active = Enabled && RoomModel.Mode == ScanMode.PointCloud && rig != null && OVRInput.IsControllerConnected(ctrl);
-            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); IsFiring = false; return; }
+            XrPointer.Update();
+            Active = Enabled && RoomModel.Mode == ScanMode.PointCloud && XrPointer.Valid;
+            if (!Active) { _square.enabled = _cross.enabled = false; _label.gameObject.SetActive(false); IsFiring = false; _haveSurface = false; return; }
             if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
             if (_raycaster == null) _raycaster = FindFirstObjectByType<EnvironmentRaycastManager>();
 
-            Transform ts = rig.trackingSpace;
-            _origin = ts.TransformPoint(OVRInput.GetLocalControllerPosition(ctrl));
-            _rot = ts.rotation * OVRInput.GetLocalControllerRotation(ctrl);
+            // Light smoothing of the hand/controller pose (hands shake more than controllers).
+            float kPose = 1f - Mathf.Exp(-(XrPointer.IsHand ? 12f : 25f) * Time.deltaTime);
+            if (_smoothRot == Quaternion.identity && _smoothOrigin == Vector3.zero) { _smoothOrigin = XrPointer.Origin; _smoothRot = XrPointer.Rotation; }
+            _smoothOrigin = Vector3.Lerp(_smoothOrigin, XrPointer.Origin, kPose);
+            _smoothRot = Quaternion.Slerp(_smoothRot, XrPointer.Rotation, kPose);
+            _origin = _smoothOrigin;
+            _rot = _smoothRot;
 
             bool overUi = HudMenu.PointerOverUi;
             if (!overUi)
             {
-                Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, ctrl);
+                Vector2 stick = XrPointer.Stick;
                 if (Mathf.Abs(stick.x) > 0.25f && Mathf.Abs(stick.x) > Mathf.Abs(stick.y))
                     halfAngle = Mathf.Clamp(halfAngle * (1f + stick.x * 1.2f * Time.deltaTime), minHalfAngle, maxHalfAngle);
                 // Flick forward / back: one density step per flick, with a little buzz.
@@ -106,55 +121,83 @@ namespace RoomToRevit
                 {
                     int before = _scan.Density;
                     _scan.SetDensity(before + (stick.y > 0 ? 1 : -1));
-                    if (_scan.Density != before) { OVRInput.SetControllerVibration(0.2f, 0.15f, ctrl); Invoke(nameof(StopBuzz), 0.04f); }
+                    if (_scan.Density != before) XrPointer.Buzz(0.15f);
                     _stickWasCentred = false;
                 }
                 if (stick.magnitude < 0.3f) _stickWasCentred = true;
             }
-            IsFiring = !overUi && OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, ctrl);
+            IsFiring = !overUi && XrPointer.Trigger;
 
-            // Shoot the four corners and the centre onto the room.
+            // Measure the surface with 5 rays inside the square and take the middle value:
+            // one noisy ray can't make the square jump.
             float t = Mathf.Tan(halfAngle * Mathf.Deg2Rad);
+            Vector3 fwd = _rot * Vector3.forward;
+            var samples = new System.Collections.Generic.List<float>(5);
+            Vector3 nSum = Vector3.zero;
+            foreach (var o in new[] { Vector2.zero, new Vector2(-0.5f, -0.5f), new Vector2(0.5f, -0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.5f, 0.5f) })
+            {
+                Vector3 d = (_rot * new Vector3(o.x * t, o.y * t, 1)).normalized;
+                if (!Cast(new Ray(_origin, d), out Vector3 p, out Vector3 n)) continue;
+                samples.Add(Vector3.Dot(p - _origin, fwd)); // depth along the aim
+                nSum += n;
+            }
+            int hits = samples.Count;
+            if (hits > 0)
+            {
+                samples.Sort();
+                float d = samples[samples.Count / 2];
+                Vector3 n = nSum.sqrMagnitude > 1e-6f ? nSum.normalized : -fwd;
+                if (Vector3.Dot(n, fwd) > 0) n = -n;
+                if (!_haveSurface || Mathf.Abs(d - _dist) > 0.5f) { _dist = d; _normal = n; } // jumped to another object: follow at once
+                else
+                {
+                    float k = 1f - Mathf.Exp(-6f * Time.deltaTime);
+                    _dist = Mathf.Lerp(_dist, d, k);
+                    _normal = Vector3.Slerp(_normal, n, k).normalized;
+                }
+                _haveSurface = true;
+            }
+            else _haveSurface = false;
+            float dist = _haveSurface ? _dist : 1.5f;
+
+            // Lay the square on that (smoothed) surface.
+            Vector3 centre = _origin + fwd * dist;
             var dirs = new[] { new Vector3(-t, -t, 1), new Vector3(t, -t, 1), new Vector3(t, t, 1), new Vector3(-t, t, 1) };
-            int hits = 0;
             for (int i = 0; i < 4; i++)
             {
                 Vector3 d = (_rot * dirs[i]).normalized;
-                if (Cast(new Ray(_origin, d), out Vector3 p)) { Corners[i] = p; hits++; }
-                else Corners[i] = _origin + d * 1.5f;
+                float along = dist / Mathf.Max(Vector3.Dot(d, fwd), 0.1f);
+                if (_haveSurface)
+                {
+                    float denom = Vector3.Dot(d, _normal);
+                    if (denom < -0.2f) along = Mathf.Min(Vector3.Dot(centre - _origin, _normal) / denom, along * 3f);
+                }
+                Corners[i] = _origin + d * along;
             }
-            Vector3 fwd = _rot * Vector3.forward;
-            bool centreHit = Cast(new Ray(_origin, fwd), out Vector3 centre);
-            if (!centreHit) centre = _origin + fwd * 1.5f;
-            if (centreHit) hits++;
 
             Color c = hits == 5 ? Good : hits > 0 ? Partly : None;
             if (IsFiring) c = Color.Lerp(c, Color.white, 0.35f);
-            float w = IsFiring ? 0.007f : 0.004f;
             _square.enabled = true;
             _square.startColor = _square.endColor = c;
-            _square.widthMultiplier = w;
+            _square.widthMultiplier = IsFiring ? 0.007f : 0.004f;
             for (int i = 0; i < 5; i++) _square.SetPosition(i, Corners[i % 4]);
             _cross.enabled = true;
             _cross.startColor = _cross.endColor = c;
             _cross.SetPosition(0, _origin);
             _cross.SetPosition(1, centre);
 
-            // Density, written just above the square, facing you.
-            if (_scan != null)
-            {
-                var cam = Camera.main;
-                float top = Mathf.Max(Corners[2].y, Corners[3].y);
-                Vector3 at = new Vector3(centre.x, top + 0.03f, centre.z);
-                if (cam != null) at = Vector3.Lerp(at, cam.transform.position, 0.05f);
-                _label.gameObject.SetActive(true);
-                _label.transform.position = at;
-                if (cam != null) _label.transform.rotation = Quaternion.LookRotation(at - cam.transform.position, Vector3.up);
-                float dist = cam != null ? Vector3.Distance(cam.transform.position, at) : 1f;
-                _label.characterSize = 0.0012f * Mathf.Max(1f, dist);
-                _label.color = c;
-                _label.text = _scan.DensityLabel;
-            }
+            // Numbers on the controller (or hand), facing you.
+            var cam = Camera.main;
+            Vector3 at = XrPointer.Origin + Vector3.up * (XrPointer.IsHand ? 0.07f : 0.05f);
+            _label.gameObject.SetActive(true);
+            _label.transform.position = at;
+            if (cam != null) _label.transform.rotation = Quaternion.LookRotation(at - cam.transform.position, Vector3.up);
+            _label.characterSize = 0.0009f;
+            _label.color = Color.white;
+            float spray = SpraySize * 100f;
+            _label.text = (_scan != null ? $"Density  {_scan.DensityLabel}\n" : "")
+                        + (_haveSurface ? $"Distance  {_dist:0.00} m\n" : "Distance  --\n")
+                        + $"Spray  {spray:0} x {spray:0} cm";
         }
 
         private void StopBuzz()
@@ -163,13 +206,14 @@ namespace RoomToRevit
             OVRInput.SetControllerVibration(0, 0, OVRInput.Controller.LTouch);
         }
 
-        private bool Cast(Ray ray, out Vector3 point)
+        private bool Cast(Ray ray, out Vector3 point, out Vector3 normal)
         {
-            point = default;
+            point = default; normal = -ray.direction;
             if (_raycaster == null || !EnvironmentRaycastManager.IsSupported) return false;
             if (!_raycaster.Raycast(ray, out EnvironmentRaycastHit hit, maxDistance)) return false;
             if (hit.status != EnvironmentRaycastHitStatus.Hit) return false;
             point = hit.point;
+            if (hit.normalConfidence > 0.1f) normal = hit.normal;
             return true;
         }
     }
