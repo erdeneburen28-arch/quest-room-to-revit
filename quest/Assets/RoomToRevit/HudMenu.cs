@@ -278,7 +278,8 @@ namespace RoomToRevit
             var col = go.AddComponent<BoxCollider>();
             col.size = new Vector3(1, 1, 0.01f);
             TextMesh icon = null, value = null;
-            bool hasIcon = label != "" && Icon.For.TryGetValue(label, out char glyph) && Icon.Font != null;
+            char glyph = '\0';
+            bool hasIcon = label != "" && Icon.For.TryGetValue(label, out glyph) && Icon.Font != null;
             if (hasIcon)
             {
                 // An icon; the name shows when you point at it for a second.
