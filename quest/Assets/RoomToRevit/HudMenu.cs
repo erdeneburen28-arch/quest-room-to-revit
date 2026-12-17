@@ -65,6 +65,10 @@ namespace RoomToRevit
         /// <summary>The laser is on the menu (or moving it): the trigger belongs to the menu.</summary>
         public static bool PointerOverUi { get; private set; }
 
+        private MeasureTool _measure;
+        private HudButton _measureTab, _measureStateBtn, _measureEditBtn, _unitsBtn, _measureLayerBtn;
+        private GameObject _measureGroup, _measureEdit;
+        private TextMesh _measureInfo;
         private ScannerGun _gun;
         private ObjectDetector _ai;
         private HudButton _aiBtn;
@@ -81,6 +85,7 @@ namespace RoomToRevit
             if (FindFirstObjectByType<ModelEditor>() == null) gameObject.AddComponent<ModelEditor>();
             if (FindFirstObjectByType<ScannerGun>() == null) gameObject.AddComponent<ScannerGun>();
             if (FindFirstObjectByType<ObjectDetector>() == null) gameObject.AddComponent<ObjectDetector>();
+            if (FindFirstObjectByType<MeasureTool>() == null) gameObject.AddComponent<MeasureTool>();
         }
 
         private void Start()
@@ -91,6 +96,7 @@ namespace RoomToRevit
             _editor = FindFirstObjectByType<ModelEditor>();
             _gun = FindFirstObjectByType<ScannerGun>();
             _ai = FindFirstObjectByType<ObjectDetector>();
+            _measure = FindFirstObjectByType<MeasureTool>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _follow = PlayerPrefs.GetInt(FollowKey, 0) == 1;
             BuildPanel();
@@ -119,8 +125,9 @@ namespace RoomToRevit
 
             // Mode tabs
             float y = 0.155f;
-            _modelTab = Button(_panel, "Revit model", Col(0, 2), y, ColW(2), 0.045f, () => SetMode(ScanMode.Model, false));
-            _cloudTab = Button(_panel, "Point cloud", Col(1, 2), y, ColW(2), 0.045f, () => SetMode(ScanMode.PointCloud, false));
+            _modelTab = Button(_panel, "Revit model", Col(0, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Model, false));
+            _cloudTab = Button(_panel, "Point cloud", Col(1, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.PointCloud, false));
+            _measureTab = Button(_panel, "Measure", Col(2, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Measure, false));
 
             // Mode-specific scan buttons
             y = 0.085f;
@@ -136,6 +143,12 @@ namespace RoomToRevit
             _scanBtn = Button(_cloudGroup.transform, "Start scan", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => { if (_gun == null || !_gun.Enabled) _scan?.ToggleScanning(); });
             Button(_cloudGroup.transform, "Clear scan", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _scan?.Clear());
 
+            _measureGroup = Group("Measure buttons");
+            Section(_measureGroup.transform, "MEASURE", y);
+            _measureStateBtn = Button(_measureGroup.transform, "Measuring", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.SetState(MeasureTool.State.Measure));
+            _measureEditBtn = Button(_measureGroup.transform, "Editing", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.SetState(MeasureTool.State.Edit));
+            _unitsBtn = Button(_measureGroup.transform, "Units: cm", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.CycleUnits());
+
             y -= 0.095f;
             Section(_panel, "SEND & SAVE", y);
             Button(_panel, "Send to Revit", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _sender?.SendToRevit(), primary: true);
@@ -144,9 +157,10 @@ namespace RoomToRevit
 
             y -= 0.095f;
             Section(_panel, "LAYERS", y);
-            _modelBtn = Button(_panel, "Revit model", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _layers?.Toggle(LayerView.Layer.Model));
-            _meshBtn = Button(_panel, "Mesh", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _layers?.Toggle(LayerView.Layer.Mesh));
-            _cloudBtn = Button(_panel, "Point cloud", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => _layers?.Toggle(LayerView.Layer.PointCloud));
+            _modelBtn = Button(_panel, "Revit model", Col(0, 4), y - 0.035f, ColW(4), 0.05f, () => _layers?.Toggle(LayerView.Layer.Model));
+            _meshBtn = Button(_panel, "Mesh", Col(1, 4), y - 0.035f, ColW(4), 0.05f, () => _layers?.Toggle(LayerView.Layer.Mesh));
+            _cloudBtn = Button(_panel, "Point cloud", Col(2, 4), y - 0.035f, ColW(4), 0.05f, () => _layers?.Toggle(LayerView.Layer.PointCloud));
+            _measureLayerBtn = Button(_panel, "Measure", Col(3, 4), y - 0.035f, ColW(4), 0.05f, () => _measure?.SetVisible(!_measure.Visible));
 
             // Point cloud options (same spot as EDIT, which only shows in Revit model mode)
             y -= 0.095f;
@@ -156,6 +170,13 @@ namespace RoomToRevit
             _sizeSlider = Slider(_pointsGroup.transform, (Col(1, 3) + Col(2, 3)) / 2, y - 0.035f, ColW(3) * 2 + 0.01f,
                 0.003f, 0.04f, _scan != null ? _scan.PointSize : 0.015f, v => { if (_scan != null) _scan.PointSize = v; },
                 v => $"Dot size: {v * 1000:0} mm");
+
+            // Measurement editing
+            _measureEdit = Group("Measure edit");
+            Section(_measureEdit.transform, "MEASUREMENTS", y);
+            _measureInfo = Text(_measureEdit.transform, "", new Vector3(-PanelW / 2 + 0.025f, y - 0.075f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            Button(_measureEdit.transform, "Delete", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.DeleteSelected());
+            Button(_measureEdit.transform, "Clear all", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.ClearAll());
 
             // Editing (Revit model mode)
             _editGroup = Group("Edit buttons");
@@ -309,14 +330,23 @@ namespace RoomToRevit
         private void SetMode(ScanMode m, bool initial)
         {
             RoomModel.SetMode(m);
-            bool model = m == ScanMode.Model;
+            bool model = m == ScanMode.Model, cloud = m == ScanMode.PointCloud, meas = m == ScanMode.Measure;
             _modelGroup.SetActive(model);
-            _cloudGroup.SetActive(!model);
+            _cloudGroup.SetActive(cloud);
+            _measureGroup.SetActive(meas);
             _editGroup.SetActive(model);
-            _pointsGroup.SetActive(!model);
+            _pointsGroup.SetActive(cloud);
+            _measureEdit.SetActive(meas);
             _modelTab.SetOn(model);
-            _cloudTab.SetOn(!model);
-            if (model)
+            _cloudTab.SetOn(cloud);
+            _measureTab.SetOn(meas);
+            if (!meas) _measure?.Leave();
+            if (meas)
+            {
+                _scan?.Pause();
+                _editor?.Deselect();
+            }
+            else if (model)
             {
                 _scan?.Pause();
                 if (_layers != null && !_layers.IsOn(LayerView.Layer.Model)) _layers.SetModel(true);
@@ -410,6 +440,14 @@ namespace RoomToRevit
                 _status.text = Wrap(s, 70);
             }
             _aiBtn?.SetOn(_ai != null && _ai.Enabled);
+            if (_measure != null)
+            {
+                _measureStateBtn?.SetOn(_measure.Mode == MeasureTool.State.Measure);
+                _measureEditBtn?.SetOn(_measure.Mode == MeasureTool.State.Edit);
+                _unitsBtn?.SetLabel("Units: " + _measure.UnitLabel);
+                _measureLayerBtn?.SetOn(_measure.Visible);
+                if (_measureInfo != null) _measureInfo.text = $"{_measure.Count} measurement(s).  " + _measure.Describe();
+            }
             if (_pinBtn != null)
             {
                 _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
@@ -467,9 +505,10 @@ namespace RoomToRevit
         {
             bool panelOn = _panel.gameObject.activeSelf;
             bool modelMode = RoomModel.Mode == ScanMode.Model && _editor != null && _editor.Visible;
+            bool measureMode = RoomModel.Mode == ScanMode.Measure && _measure != null;
             XrPointer.Update();
             PointerOverUi = _dragging || _resizing;
-            if ((!panelOn && !modelMode) || !XrPointer.Valid)
+            if ((!panelOn && !modelMode && !measureMode) || !XrPointer.Valid)
             {
                 _laser.enabled = false; _dot.gameObject.SetActive(false); SetHover(null);
                 return;
@@ -592,6 +631,11 @@ namespace RoomToRevit
             {
                 float? grab = _editor.HandlePointer(ray, hitPick, pickDist, overUi, rot);
                 if (grab.HasValue) dist = grab.Value;
+            }
+            if (measureMode)
+            {
+                float? m = _measure.HandlePointer(ray, overUi);
+                if (m.HasValue) { dist = m.Value; DrawLaser(origin, dir, dist, true); return; }
             }
             DrawLaser(origin, dir, dist, overUi || hitPick != null);
         }

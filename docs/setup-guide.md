@@ -85,6 +85,11 @@ If step 4 fails, copy the red error text and send it.
      Revit adds the point cloud and mesh and saves a photo-textured OBJ, without touching
      the model.
    - The first scan asks for camera access: allow it.
+   - **Measure**: a tape measure. In **Measuring**, point at a spot and pull the trigger for
+     the first point, then again for the second: the distance shows on the line (ends snap to
+     earlier measurements). In **Editing**, point at a line or end dot and pull the trigger to
+     select it; hold on an end dot and drag to move it; **Delete** / **Clear all**.
+     **Units** switches m, cm, mm, ft-in. The **Measure** layer button shows or hides them.
    - **AI finder** (button at the top of the menu): while you look around, an AI on the
      headset (offline) recognises chairs, sofas, beds, tables, TVs, plants, toilets, sinks,
      fridges and ovens, labels them, and adds them to the Revit model as furniture.

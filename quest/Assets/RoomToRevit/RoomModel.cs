@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace RoomToRevit
 {
-    public enum ScanMode { Model, PointCloud }
+    public enum ScanMode { Model, PointCloud, Measure }
 
     public class RoomModel : MonoBehaviour
     {
