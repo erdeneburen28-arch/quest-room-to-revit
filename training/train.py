@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args()
+    a.out = os.path.abspath(a.out)  # ultralytics 8.4 puts relative paths under runs/detect/
 
     import torch
     from ultralytics import YOLO
