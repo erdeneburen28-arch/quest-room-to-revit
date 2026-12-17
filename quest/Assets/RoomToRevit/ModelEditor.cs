@@ -27,6 +27,7 @@ namespace RoomToRevit
         static readonly Color DoorColor = new Color(1f, 0.6f, 0.15f, 0.6f);
         static readonly Color WindowColor = new Color(0.3f, 0.95f, 0.95f, 0.5f);
         static readonly Color FurnitureColor = new Color(0.75f, 0.5f, 1f, 0.45f);
+        static readonly Color SuggestedColor = new Color(0.85f, 0.85f, 0.85f, 0.25f); // AI find, not kept yet
         static readonly Color SelectedColor = new Color(1f, 0.85f, 0.2f, 0.65f);
         const float WallThickness = 0.10f;
         const float ResizeSpeed = 0.4f; // metres per second at full stick
@@ -164,7 +165,7 @@ namespace RoomToRevit
             if (_model.Wall(id) != null) return WallColor;
             var o = _model.Opening(id);
             if (o != null) return o.kind == "door" ? DoorColor : WindowColor;
-            return FurnitureColor;
+            return _model.Furniture(id)?.suggested == true ? SuggestedColor : FurnitureColor;
         }
 
         // ---------- Controller ----------
@@ -359,9 +360,13 @@ namespace RoomToRevit
             var o = _model.Opening(_selected);
             if (o != null) return $"{Title(o.kind)}: {Cm(o.width)} x {Cm(o.height)}";
             var f = _model.Furniture(_selected);
-            if (f != null) return $"{Title(f.kind)}: {Cm(f.width)} x {Cm(f.depth)}, {Cm(f.height)} high";
+            if (f != null) return $"{Title(f.kind)}: {Cm(f.width)} x {Cm(f.depth)}, {Cm(f.height)} high"
+                                  + (f.suggested ? "  (AI guess: Keep to send it to Revit)" : "");
             return "";
         }
+
+        public bool SelectedIsSuggestion => _selected != null && _model?.Furniture(_selected)?.suggested == true;
+        public void KeepSelected() { if (_selected != null) _model.Keep(_selected); }
 
         public bool SelectedIsFurniture => _selected != null && _model?.Furniture(_selected) != null;
         public bool SelectedHasType => _selected != null && (_model?.Furniture(_selected) != null || _model?.Opening(_selected) != null);

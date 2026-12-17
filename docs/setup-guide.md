@@ -95,7 +95,10 @@ If step 4 fails, copy the red error text and send it.
      **Units** switches m, cm, mm, ft-in. The **Measure** layer button shows or hides them.
    - **AI finder** (button at the top of the menu): while you look around, an AI on the
      headset (offline) recognises chairs, sofas, beds, tables, TVs, plants, toilets, sinks,
-     fridges and ovens, labels them, and adds them to the Revit model as furniture.
+     fridges and ovens, and labels them. Each find shows as a **grey box**: a guess. Select it
+     and press **Keep** to make it real furniture (purple), or **Delete** to drop it (the AI
+     won't suggest it there again). **Keep all** keeps every guess at once. Only purple
+     furniture is sent to Revit.
    - **Bare hands** work too (put the controllers down): point with your hand, pinch thumb +
      index to press / select / capture, pinch thumb + middle finger to grab and move. Hands
      have no stick, so use the menu for density. Use the menu like Quest's own: bring your

@@ -56,6 +56,7 @@ namespace RoomToRevit
         public float depth;
         public float height;
         public float angle;    // degrees, direction of the width side, counter-clockwise from Revit +x
+        public bool suggested; // found by the AI and not confirmed yet: stays on the headset, not sent to Revit
     }
 
     [Serializable]

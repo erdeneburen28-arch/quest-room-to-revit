@@ -54,6 +54,7 @@ namespace RoomToRevit
                 Data = Build(room, FloorY);
             }
             Edited = false;
+            _rejected.Clear();
             Changed?.Invoke();
         }
 
@@ -64,7 +65,37 @@ namespace RoomToRevit
         }
 
         /// <summary>A copy to send, so later edits don't change a message being sent.</summary>
-        public RoomData CopyForSending() => Data == null ? null : JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data));
+        /// <summary>A copy to send to Revit: AI suggestions you haven't kept are left out.</summary>
+        public RoomData CopyForSending()
+        {
+            if (Data == null) return null;
+            var copy = JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data));
+            copy.furniture = Array.FindAll(copy.furniture ?? new FurnitureData[0], f => !f.suggested);
+            return copy;
+        }
+
+        /// <summary>How many AI suggestions are waiting for Keep or Delete.</summary>
+        public int SuggestionCount => Data?.furniture == null ? 0 : Array.FindAll(Data.furniture, f => f.suggested).Length;
+
+        /// <summary>Keep an AI suggestion: it will be sent to Revit.</summary>
+        public void Keep(string id)
+        {
+            var f = Furniture(id);
+            if (f == null || !f.suggested) return;
+            f.suggested = false;
+            MarkEdited(true);
+        }
+
+        /// <summary>Keep every AI suggestion at once.</summary>
+        public void KeepAll()
+        {
+            if (Data?.furniture == null) return;
+            foreach (var f in Data.furniture) f.suggested = false;
+            MarkEdited(true);
+        }
+
+        // AI suggestions you deleted: the AI won't suggest the same thing there again.
+        private readonly List<FurnitureData> _rejected = new List<FurnitureData>();
 
         // ---------- Finding and changing elements ----------
 
@@ -76,6 +107,8 @@ namespace RoomToRevit
         {
             if (Data == null) return;
             bool wall = Wall(id) != null;
+            var gone = Furniture(id);
+            if (gone != null && gone.suggested) _rejected.Add(gone);
             Data.walls = Array.FindAll(Data.walls, w => w.id != id);
             Data.openings = Array.FindAll(Data.openings, o => o.id != id && (!wall || o.wallId != id));
             Data.furniture = Array.FindAll(Data.furniture, f => f.id != id);
@@ -90,6 +123,9 @@ namespace RoomToRevit
         public string AddFound(FurnitureData f)
         {
             if (Data == null) return null;
+            foreach (var e in _rejected)
+                if (e.kind == f.kind && new Vector2(e.center.x - f.center.x, e.center.y - f.center.y).magnitude
+                    < Mathf.Max(0.4f, Mathf.Max(e.width, e.depth) * 0.6f)) return null;
             foreach (var e in Data.furniture ?? new FurnitureData[0])
             {
                 float d = new Vector2(e.center.x - f.center.x, e.center.y - f.center.y).magnitude;
@@ -99,6 +135,7 @@ namespace RoomToRevit
             int n = 1;
             while (Furniture("A" + n) != null) n++;
             f.id = "A" + n;
+            f.suggested = true; // goes to Revit only once you press Keep
             var list = new List<FurnitureData>(Data.furniture ?? new FurnitureData[0]) { f };
             Data.furniture = list.ToArray();
             MarkEdited(true);

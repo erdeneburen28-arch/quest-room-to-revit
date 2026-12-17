@@ -49,7 +49,7 @@ namespace RoomToRevit
         private HudButton _hover;
 
         private HudButton _scanBtn, _modelBtn, _meshBtn, _cloudBtn, _modelTab, _cloudTab, _handle, _corner;
-        private HudButton _typeBtn, _turnBtn;
+        private HudButton _typeBtn, _turnBtn, _keepBtn;
         private GameObject _modelGroup, _cloudGroup, _editGroup;
 
         // Moving and resizing
@@ -70,6 +70,8 @@ namespace RoomToRevit
         private GameObject _measureGroup, _measureEdit;
         private TextMesh _measureInfo;
         private ScannerGun _gun;
+        private RoomModel _model2 => _roomModel != null ? _roomModel : (_roomModel = FindFirstObjectByType<RoomModel>());
+        private RoomModel _roomModel;
         private ObjectDetector _ai;
         private HudButton _aiBtn;
         private HudButton _gunBtn, _densityBtn;
@@ -187,6 +189,13 @@ namespace RoomToRevit
             Button(_editGroup.transform, "Lower", Col(1, 5), by, bw, bh, () => _editor?.AdjustHeight(-0.05f));
             Button(_editGroup.transform, "Taller", Col(2, 5), by, bw, bh, () => _editor?.AdjustHeight(0.05f));
             _turnBtn = Button(_editGroup.transform, "Turn 90°", Col(3, 5), by, bw, bh, () => _editor?.Turn90());
+            // Same spot as Turn 90°: AI finds are only suggestions until you keep them.
+            _keepBtn = Button(_editGroup.transform, "Keep", Col(3, 5), by, bw, bh, () =>
+            {
+                if (_editor == null) return;
+                if (_editor.Selected != null) _editor.KeepSelected();
+                else FindFirstObjectByType<RoomModel>()?.KeepAll();
+            }, primary: true);
             Button(_editGroup.transform, "Delete", Col(4, 5), by, bw, bh, () => _editor?.DeleteSelected());
             _editHint = Text(_editGroup.transform, "", new Vector3(-PanelW / 2 + 0.025f, by - 0.04f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
 
@@ -472,14 +481,20 @@ namespace RoomToRevit
             if (_editInfo != null && _editor != null)
             {
                 bool sel = _editor.Selected != null;
-                _editInfo.text = sel ? _editor.Describe() : "Point at a wall, door, window or furniture and pull the trigger.";
+                bool guess = sel && _editor.SelectedIsSuggestion;
+                int waiting = _model2 != null ? _model2.SuggestionCount : 0;
+                _editInfo.text = sel ? _editor.Describe()
+                    : waiting > 0 ? $"{waiting} AI guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
+                    : "Point at a wall, door, window or furniture and pull the trigger.";
                 _editHint.text = sel
                     ? "Hold grip: move (twist wrist to turn).  Stick: resize.  Trigger on empty space: done."
-                    : "Desks and tables show as purple boxes. Change type if the guess is wrong.";
+                    : "Furniture shows as purple boxes, AI guesses in grey. Only purple goes to Revit.";
                 _typeBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
-                _turnBtn.gameObject.SetActive(sel && _editor.SelectedIsFurniture);
+                _turnBtn.gameObject.SetActive(sel && _editor.SelectedIsFurniture && !guess);
+                _keepBtn.gameObject.SetActive(guess || (!sel && waiting > 0));
+                _keepBtn.SetLabel(guess ? "Keep" : $"Keep all ({waiting})");
                 foreach (Transform t in _editGroup.transform)
-                    if (t.GetComponent<HudButton>() != null && t != _typeBtn.transform && t != _turnBtn.transform)
+                    if (t.GetComponent<HudButton>() != null && t != _typeBtn.transform && t != _turnBtn.transform && t != _keepBtn.transform)
                         t.gameObject.SetActive(sel);
             }
         }
