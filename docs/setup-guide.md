@@ -68,8 +68,8 @@ If step 4 fails, copy the red error text and send it.
    hides or shows it.
    At the top, pick a mode:
    - Menu buttons are **icons**: point at one for a second and its name shows above it.
-   - **Revit model**: walls, doors, windows and furniture, built by the app itself (Meta's
-     room setup is not used). BUILD THE ROOM has three ways:
+   - **3D modeling** (this sends the Revit model): walls, doors, windows and furniture, built
+     by the app itself (Meta's room setup is not used). The ROOM row has three ways to build:
      - **Tap walls**: point and pull the trigger at the floor, then the ceiling (or Next to
        use 2.7 m), then each wall in turn going round the room (anywhere on the wall: it
        measures the real surface). **Next** closes the room; corners are worked out where
@@ -81,6 +81,14 @@ If step 4 fails, copy the red error text and send it.
        and the furniture. It scans dots and runs the AI scan at the same time. **Finish**
        builds the room, keeps everything and sends it to Revit.
      **Start over** empties the room.
+     **Object edit** (last button in the ROOM row) reshapes elements right on their boxes, like
+     in VR modelling apps: point at a corner and a node appears (bigger after half a second),
+     at an edge and it lights up, at a face and it lights up. Hold the **trigger** and move:
+     a face is pushed or pulled (it snaps to other elements' faces within 3 cm), a corner or
+     level edge stretches the box, an upright edge turns furniture (snaps to right angles).
+     Pushing a wall's face moves the wall; joined walls and its doors/windows follow. Sizes
+     are in whole centimetres and show next to the laser. **Y** (or the undo icon) undoes the
+     last change. **Grip** still moves a whole element.
      Fix the model with the controller: **trigger** on an element selects it, **hold grip**
      to grab and move it (twist your wrist to turn furniture; stick up/down pushes it away or
      pulls it closer), the **stick** resizes the selected element. The EDIT buttons change

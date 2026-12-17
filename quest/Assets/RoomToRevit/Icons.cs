@@ -31,6 +31,9 @@ namespace RoomToRevit
             ["Fixed in room"] = Pin,
             ["AI scan"] = '\uf06c',          // smart_toy
             ["Revit model"] = '\ue9fe',      // view_in_ar
+            ["3D modeling"] = '\ue9fe',
+            ["Object edit (drag corners, edges, faces)"] = '\ue3c2',      // crop_free (corners)
+            ["Undo last change (Y)"] = '\ue166',
             ["Point cloud"] = '\ue3ea',      // grain
             ["Measure"] = '\ue41c',          // straighten
             // Build the room

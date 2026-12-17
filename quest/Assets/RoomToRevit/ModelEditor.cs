@@ -169,9 +169,17 @@ namespace RoomToRevit
             return FurnitureColor;
         }
 
+        // ---------- For the object edit tool ----------
+
+        /// <summary>The box drawn for an element (its collider), or null.</summary>
+        public Transform ItemTransform(string id) => id != null && _items.TryGetValue(id, out var go) ? go.transform : null;
+        /// <summary>Redraws one element after its data changed (during a drag).</summary>
+        public void Refresh(string id) { if (id != null) Place(id); }
+        public const float Thickness = WallThickness;
+
         // ---------- Controller ----------
 
-        /// <summary>Called by the menu every frame in Revit model mode. Returns the laser length while grabbing.</summary>
+        /// <summary>Called by the menu every frame in 3D modeling mode. Returns the laser length while grabbing.</summary>
         public float? HandlePointer(Ray ray, ModelPick hit, float hitDist, bool overUi, Quaternion ctrlRot)
         {
             if (_model == null || _model.Data == null || !_visible) return null;

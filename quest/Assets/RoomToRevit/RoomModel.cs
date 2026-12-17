@@ -1,6 +1,6 @@
 // The editable Revit model of the room: walls, doors, windows and furniture.
 // It is read from the headset's room setup (Meta MR Utility Kit) and then changed by your
-// edits in the headset (ModelEditor). "Send to Revit" in Revit model mode sends this.
+// edits in the headset (ModelEditor). "Send to Revit" in 3D modeling mode sends this.
 //
 // Also holds which scan mode is active:
 //   Revit model - walls, doors, windows, furniture (from the room setup, plus your edits)
@@ -56,6 +56,28 @@ namespace RoomToRevit
             }
             Edited = false;
             _rejected.Clear();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Ids of every wall, door, window and piece of furniture.</summary>
+        public List<string> AllIds()
+        {
+            var ids = new List<string>();
+            if (Data == null) return ids;
+            foreach (var w in Data.walls ?? new WallData[0]) ids.Add(w.id);
+            foreach (var o in Data.openings ?? new OpeningData[0]) ids.Add(o.id);
+            foreach (var f in Data.furniture ?? new FurnitureData[0]) ids.Add(f.id);
+            return ids;
+        }
+
+        /// <summary>The whole model as text (for undo).</summary>
+        public string DataJson() => Data == null ? null : JsonUtility.ToJson(Data);
+
+        public void SetDataJson(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            Data = JsonUtility.FromJson<RoomData>(json);
+            Edited = true;
             Changed?.Invoke();
         }
 

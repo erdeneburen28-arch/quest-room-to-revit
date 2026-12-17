@@ -1,4 +1,4 @@
-// The app's own room builder, instead of Meta's room setup. Three ways (Revit model mode, ROOM row):
+// The app's own room builder, instead of Meta's room setup. Three ways (3D modeling mode, ROOM row):
 //
 //   Tap walls   You point and pull the trigger: the floor, the ceiling, then each wall in turn
 //               going round the room. Each tap measures the real surface (depth rays plus your
@@ -179,7 +179,7 @@ namespace RoomToRevit
             if (_aimRing != null) _aimRing.positionCount = 0;
         }
 
-        // ---------- Pointer (called by the menu in Revit model mode while building) ----------
+        // ---------- Pointer (called by the menu in 3D modeling mode while building) ----------
 
         /// <summary>Returns the laser length when it hits a surface.</summary>
         public float? HandlePointer(Ray ray, bool overUi)

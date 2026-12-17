@@ -51,6 +51,8 @@ namespace RoomToRevit
         private HudButton _scanBtn, _modelBtn, _meshBtn, _cloudBtn, _modelTab, _cloudTab, _handle, _corner;
         private HudButton _typeBtn, _turnBtn, _keepBtn;
         private RoomBuilderTool _builder;
+        private ObjectEditTool _objEdit;
+        private HudButton _objEditBtn, _objUndoBtn;
         private GameObject _buildGroup;
         private TextMesh _buildInfo;
         private HudButton _nextBtn, _doorBtn, _windowBtn, _tapBtn, _autoBtn, _fullBtn;
@@ -96,6 +98,7 @@ namespace RoomToRevit
             if (FindFirstObjectByType<ObjectDetector>() == null) gameObject.AddComponent<ObjectDetector>();
             if (FindFirstObjectByType<MeasureTool>() == null) gameObject.AddComponent<MeasureTool>();
             if (FindFirstObjectByType<RoomBuilderTool>() == null) gameObject.AddComponent<RoomBuilderTool>();
+            if (FindFirstObjectByType<ObjectEditTool>() == null) gameObject.AddComponent<ObjectEditTool>();
         }
 
         private void Start()
@@ -108,6 +111,7 @@ namespace RoomToRevit
             _ai = FindFirstObjectByType<ObjectDetector>();
             _measure = FindFirstObjectByType<MeasureTool>();
             _builder = FindFirstObjectByType<RoomBuilderTool>();
+            _objEdit = FindFirstObjectByType<ObjectEditTool>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _follow = PlayerPrefs.GetInt(FollowKey, 0) == 1;
             BuildPanel();
@@ -136,22 +140,23 @@ namespace RoomToRevit
 
             // Mode tabs
             float y = 0.155f;
-            _modelTab = Button(_panel, "Revit model", Col(0, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Model, false), withText: true);
+            _modelTab = Button(_panel, "3D modeling", Col(0, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Model, false), withText: true);
             _cloudTab = Button(_panel, "Point cloud", Col(1, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.PointCloud, false), withText: true);
             _measureTab = Button(_panel, "Measure", Col(2, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Measure, false), withText: true);
 
             // Mode-specific scan buttons
             y = 0.085f;
             _modelGroup = Group("Model buttons");
-            Section(_modelGroup.transform, "BUILD THE ROOM", y);
-            Button(_modelGroup.transform, "Start over (empty room)", Col(0, 4), y - 0.035f, ColW(4), 0.05f, () =>
+            Section(_modelGroup.transform, "ROOM", y);
+            Button(_modelGroup.transform, "Start over (empty room)", Col(0, 5), y - 0.035f, ColW(5), 0.05f, () =>
             {
                 _builder?.Cancel(); _ai?.Forget();
                 FindFirstObjectByType<RoomModel>()?.Clear();
             });
-            _tapBtn = Button(_modelGroup.transform, "Tap walls", Col(1, 4), y - 0.035f, ColW(4), 0.05f, () => _builder?.StartTap());
-            _autoBtn = Button(_modelGroup.transform, "Auto from scan, then fix", Col(2, 4), y - 0.035f, ColW(4), 0.05f, () => _builder?.RunAuto());
-            _fullBtn = Button(_modelGroup.transform, "Fully automatic", Col(3, 4), y - 0.035f, ColW(4), 0.05f, () => _builder?.FullAuto());
+            _tapBtn = Button(_modelGroup.transform, "Tap walls", Col(1, 5), y - 0.035f, ColW(5), 0.05f, () => _builder?.StartTap());
+            _autoBtn = Button(_modelGroup.transform, "Auto from scan, then fix", Col(2, 5), y - 0.035f, ColW(5), 0.05f, () => _builder?.RunAuto());
+            _fullBtn = Button(_modelGroup.transform, "Fully automatic", Col(3, 5), y - 0.035f, ColW(5), 0.05f, () => _builder?.FullAuto());
+            _objEditBtn = Button(_modelGroup.transform, "Object edit (drag corners, edges, faces)", Col(4, 5), y - 0.035f, ColW(5), 0.05f, () => { _builder?.Cancel(); _objEdit?.Toggle(); _editor?.Deselect(); });
 
             _cloudGroup = Group("Point cloud buttons");
             Section(_cloudGroup.transform, "SCAN", y);
@@ -178,7 +183,7 @@ namespace RoomToRevit
             _cloudBtn = Button(_panel, "Point cloud", Col(2, 4), y - 0.035f, ColW(4), 0.05f, () => _layers?.Toggle(LayerView.Layer.PointCloud));
             _measureLayerBtn = Button(_panel, "Measure", Col(3, 4), y - 0.035f, ColW(4), 0.05f, () => _measure?.SetVisible(!_measure.Visible));
 
-            // Point cloud options (same spot as EDIT, which only shows in Revit model mode)
+            // Point cloud options (same spot as EDIT, which only shows in 3D modeling mode)
             y -= 0.095f;
             _pointsGroup = Group("Point options");
             Section(_pointsGroup.transform, "POINTS", y);
@@ -194,9 +199,11 @@ namespace RoomToRevit
             Button(_measureEdit.transform, "Delete", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.DeleteSelected());
             Button(_measureEdit.transform, "Clear all", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _measure?.ClearAll());
 
-            // Editing (Revit model mode)
+            // Editing (3D modeling mode)
             _editGroup = Group("Edit buttons");
             Section(_editGroup.transform, "EDIT", y);
+            // Object edit: drag corners, edges and faces of the boxes themselves.
+            _objUndoBtn = Button(_editGroup.transform, "Undo last change (Y)", PanelW / 2 - 0.025f - 0.02f, y, 0.04f, 0.03f, () => _objEdit?.Undo());
             _editInfo = Text(_editGroup.transform, "", new Vector3(-PanelW / 2 + 0.07f, y, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
             float bw = ColW(5), bh = 0.042f, by = y - 0.032f;
             _typeBtn = Button(_editGroup.transform, "Change type", Col(0, 5), by, bw, bh, () => _editor?.ChangeType());
@@ -489,6 +496,8 @@ namespace RoomToRevit
                 _status.text = Wrap(s, 70);
             }
             _aiBtn?.SetOn(_ai != null && _ai.Enabled);
+            _objEditBtn?.SetOn(_objEdit != null && _objEdit.On);
+            if (_objUndoBtn != null) _objUndoBtn.gameObject.SetActive(_objEdit != null && _objEdit.On && _objEdit.CanUndo);
             if (_builder != null)
             {
                 bool building = RoomModel.Mode == ScanMode.Model && _builder.Active;
@@ -496,6 +505,7 @@ namespace RoomToRevit
                 bool editOn = RoomModel.Mode == ScanMode.Model && !building;
                 if (_editGroup.activeSelf != editOn) _editGroup.SetActive(editOn);
                 _tapBtn?.SetOn(_builder.Active && _builder.Current != RoomBuilderTool.Step.FullScan);
+                if (building) _objEdit?.Off();
                 _autoBtn?.SetOn(_builder.Busy);
                 _fullBtn?.SetOn(_builder.Current == RoomBuilderTool.Step.FullScan);
                 bool openings = _builder.Current == RoomBuilderTool.Step.Openings;
@@ -543,7 +553,8 @@ namespace RoomToRevit
                 bool sel = _editor.Selected != null;
                 bool guess = sel && _editor.SelectedIsSuggestion;
                 int waiting = _model2 != null ? _model2.SuggestionCount : 0;
-                _editInfo.text = sel ? _editor.Describe()
+                _editInfo.text = _objEdit != null && _objEdit.On && !sel ? "Object edit: point at a corner, edge or face, hold the trigger and drag."
+                    : sel ? _editor.Describe()
                     : waiting > 0 ? $"{waiting} guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
                     : "Point at a wall, door, window or furniture and pull the trigger.";
                 _editHint.text = sel
@@ -556,7 +567,7 @@ namespace RoomToRevit
                 _keepBtn.SetIcon(guess ? Icon.Keep : Icon.KeepAll);
                 _keepBtn.SetValue(guess ? "" : waiting.ToString());
                 foreach (Transform t in _editGroup.transform)
-                    if (t.GetComponent<HudButton>() != null && t != _typeBtn.transform && t != _turnBtn.transform && t != _keepBtn.transform)
+                    if (t.GetComponent<HudButton>() != null && t != _typeBtn.transform && t != _turnBtn.transform && t != _keepBtn.transform && t != _objUndoBtn.transform)
                         t.gameObject.SetActive(sel);
             }
         }
@@ -707,7 +718,12 @@ namespace RoomToRevit
                 hitBtn.Click();
             }
 
-            if (modelMode && _builder != null && _builder.Active)
+            if (modelMode && _objEdit != null && _objEdit.On && !(_builder != null && _builder.Active) && !(XrPointer.GripDown || _editor.IsGrabbing))
+            {
+                float? oe = _objEdit.HandlePointer(ray, overUi);
+                if (oe.HasValue) dist = oe.Value;
+            }
+            else if (modelMode && _builder != null && _builder.Active)
             {
                 float? b = _builder.HandlePointer(ray, overUi);
                 if (b.HasValue) dist = b.Value;

@@ -70,7 +70,7 @@ namespace RoomToRevit
             // With the floating menu, status shows there instead of a head-locked text.
             if (FindFirstObjectByType<HudMenu>() == null) CreateStatusText();
             StartDiscovery();
-            _statusText = "Build the room in Revit model mode: Tap walls, Auto from scan, or Fully automatic.";
+            _statusText = "Build the room in 3D modeling mode: Tap walls, Auto from scan, or Fully automatic.";
         }
 
         private void OnDestroy()
@@ -115,13 +115,13 @@ namespace RoomToRevit
             bool cloud = RoomModel.Mode == ScanMode.PointCloud;
             var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
 
-            // Revit model mode: walls, doors, windows, furniture (with your edits), no dots.
+            // 3D modeling mode: walls, doors, windows, furniture (with your edits), no dots.
             // Point cloud mode: only the dots and photos; Revit leaves the model alone.
             RoomData data = model != null ? model.CopyForSending() : null;
             float floorY = model != null && model.Data != null ? model.FloorY : 0f; // without a room, the tracking floor
             if (data == null)
             {
-                if (!cloud) { _statusText = "No room yet. Build it in Revit model mode: Tap walls, Auto from scan, or Fully automatic."; return; }
+                if (!cloud) { _statusText = "No room yet. Build it in 3D modeling mode: Tap walls, Auto from scan, or Fully automatic."; return; }
                 data = new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
             }
             if (!cloud && (data.walls == null || data.walls.Length == 0))
