@@ -50,12 +50,14 @@ namespace RoomToRevit
             cal ??= new Calibration();
             V2 c = RoomGeometry.Centroid(room);
 
-            using var tx = new Transaction(doc, "Room to Revit: furniture");
-            tx.Start();
-            RemovePrevious(doc);
-            if (items.Length == 0) { tx.Commit(); return; }
+            // Each piece goes in on its own, so one family that can't take a size never blocks the rest
+            // (Revit's "Can't make type" error). Undo still sees one step.
+            using var group = new TransactionGroup(doc, "Room to Revit: furniture");
+            group.Start();
+            Level level = null;
+            Run(doc, "Remove previous furniture", () => { RemovePrevious(doc); level = RoomBuilder.PickLevel(doc); }, out _);
+            if (items.Length == 0 || level == null) { group.Assimilate(); return; }
 
-            Level level = RoomBuilder.PickLevel(doc);
             foreach (var f in items)
             {
                 if (f == null || f.center == null || f.width <= 0.01 || f.depth <= 0.01 || f.height <= 0.01) continue;
@@ -65,21 +67,82 @@ namespace RoomToRevit
                 var centre = new XYZ(Ft(cx), Ft(cy), level.Elevation + Ft(f.center.z * cal.ScaleZ));
                 double angle = f.angle * Math.PI / 180.0;
                 string kind = (f.kind ?? "other").ToLowerInvariant();
+                string size = $"{Math.Round(w * 100)}x{Math.Round(d * 100)}x{Math.Round(h * 100)} cm";
 
-                try
+                FamilySymbol symbol = null;
+                Run(doc, "Find family", () => symbol = FindSymbol(doc, kind, report), out _);
+
+                bool placed = false;
+                if (symbol != null)
                 {
-                    var symbol = FindSymbol(doc, kind, report);
-                    if (symbol != null && PlaceFamily(doc, symbol, level, centre, angle, w, d, h))
-                        report.Furniture++;
-                    else
+                    // 1) the family at the scanned size, 2) the family at its own size.
+                    placed = Run(doc, "Place " + kind, () => PlaceOrThrow(doc, symbol, level, centre, angle, w, d, h, true), out _);
+                    if (!placed && Run(doc, "Place " + kind, () => PlaceOrThrow(doc, symbol, level, centre, angle, w, d, h, false), out _))
                     {
-                        PlaceBox(doc, centre, angle, w, d, h, kind);
-                        report.FurnitureBoxes++;
+                        placed = true;
+                        report.Notes.Add($"{symbol.Family?.Name} can't be made {size}, so its standard size was used for this {kind}.");
                     }
                 }
-                catch (Exception e) { report.Notes.Add($"Furniture {f.id} ({kind}) skipped: {e.Message}"); }
+                if (placed) { report.Furniture++; continue; }
+
+                // 3) a plain box of the scanned size.
+                if (Run(doc, "Place " + kind + " box", () => PlaceBox(doc, centre, angle, w, d, h, kind), out var err))
+                    report.FurnitureBoxes++;
+                else
+                    report.Notes.Add($"Furniture {f.id} ({kind}) skipped: {err}");
             }
-            tx.Commit();
+            group.Assimilate();
+        }
+
+        private static void PlaceOrThrow(Document doc, FamilySymbol symbol, Level level, XYZ centre, double angle,
+            double w, double d, double h, bool sized)
+        {
+            if (!PlaceFamily(doc, symbol, level, centre, angle, w, d, h, sized))
+                throw new InvalidOperationException("Revit could not place the family.");
+        }
+
+        /// <summary>
+        /// Runs one step in its own transaction. If Revit reports an error (for example a family
+        /// that can't be built at that size), the step is quietly undone instead of showing an
+        /// error box, and false is returned. Warnings are dismissed.
+        /// </summary>
+        private static bool Run(Document doc, string name, Action work, out string error)
+        {
+            error = null;
+            var guard = new RollBackOnError();
+            using var tx = new Transaction(doc, "Room to Revit: " + name);
+            var opts = tx.GetFailureHandlingOptions();
+            opts.SetFailuresPreprocessor(guard);
+            opts.SetClearAfterRollback(true);
+            tx.SetFailureHandlingOptions(opts);
+            tx.Start();
+            try { work(); }
+            catch (Exception e)
+            {
+                error = e.Message;
+                if (tx.GetStatus() == TransactionStatus.Started) tx.RollBack();
+                return false;
+            }
+            var status = tx.Commit();
+            if (guard.Failed || status != TransactionStatus.Committed) { error = guard.Message ?? "Revit rejected the change."; return false; }
+            return true;
+        }
+
+        private sealed class RollBackOnError : IFailuresPreprocessor
+        {
+            public bool Failed;
+            public string Message;
+
+            public FailureProcessingResult PreprocessFailures(FailuresAccessor a)
+            {
+                foreach (var f in a.GetFailureMessages())
+                {
+                    if (f.GetSeverity() == FailureSeverity.Warning) { a.DeleteWarning(f); continue; }
+                    Failed = true;
+                    Message ??= f.GetDescriptionText();
+                }
+                return Failed ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
+            }
         }
 
         // ---------- Families ----------
@@ -145,9 +208,9 @@ namespace RoomToRevit
         }
 
         private static bool PlaceFamily(Document doc, FamilySymbol symbol, Level level, XYZ centre, double angle,
-            double w, double d, double h)
+            double w, double d, double h, bool sized)
         {
-            symbol = SizedType(doc, symbol, w, d, h);
+            if (sized) symbol = SizedType(doc, symbol, w, d, h);
             if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
 
             var inst = doc.Create.NewFamilyInstance(new XYZ(centre.X, centre.Y, level.Elevation), symbol, level, StructuralType.NonStructural);
