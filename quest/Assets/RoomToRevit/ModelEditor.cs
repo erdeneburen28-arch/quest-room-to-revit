@@ -162,10 +162,11 @@ namespace RoomToRevit
 
         private Color BaseColour(string id)
         {
+            if (_model.IsSuggested(id)) return SuggestedColor;
             if (_model.Wall(id) != null) return WallColor;
             var o = _model.Opening(id);
             if (o != null) return o.kind == "door" ? DoorColor : WindowColor;
-            return _model.Furniture(id)?.suggested == true ? SuggestedColor : FurnitureColor;
+            return FurnitureColor;
         }
 
         // ---------- Controller ----------
@@ -355,17 +356,17 @@ namespace RoomToRevit
             if (w != null)
             {
                 float len = new Vector2(w.end.x - w.start.x, w.end.y - w.start.y).magnitude;
-                return $"Wall {w.id}: {Cm(len)} long, {Cm(w.height)} high";
+                return $"Wall {w.id}: {Cm(len)} long, {Cm(w.height)} high" + (w.suggested ? "  (guess: Keep sends it to Revit)" : "");
             }
             var o = _model.Opening(_selected);
-            if (o != null) return $"{Title(o.kind)}: {Cm(o.width)} x {Cm(o.height)}";
+            if (o != null) return $"{Title(o.kind)}: {Cm(o.width)} x {Cm(o.height)}" + (o.suggested ? "  (guess: Keep sends it to Revit)" : "");
             var f = _model.Furniture(_selected);
             if (f != null) return $"{Title(f.kind)}: {Cm(f.width)} x {Cm(f.depth)}, {Cm(f.height)} high"
-                                  + (f.suggested ? "  (AI guess: Keep to send it to Revit)" : "");
+                                  + (f.suggested ? "  (guess: Keep sends it to Revit)" : "");
             return "";
         }
 
-        public bool SelectedIsSuggestion => _selected != null && _model?.Furniture(_selected)?.suggested == true;
+        public bool SelectedIsSuggestion => _selected != null && _model != null && _model.IsSuggested(_selected);
         public void KeepSelected() { if (_selected != null) _model.Keep(_selected); }
 
         public bool SelectedIsFurniture => _selected != null && _model?.Furniture(_selected) != null;

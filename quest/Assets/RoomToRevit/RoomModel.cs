@@ -40,7 +40,8 @@ namespace RoomToRevit
 
         private void Start()
         {
-            MRUK.Instance.RegisterSceneLoadedCallback(ResetFromRoom);
+            // The app builds the room itself (RoomBuilderTool); Meta's room setup is not used.
+            EnsureData();
         }
 
         /// <summary>Reads the room setup again, dropping your edits.</summary>
@@ -58,6 +59,42 @@ namespace RoomToRevit
             Changed?.Invoke();
         }
 
+        /// <summary>Start over: no walls, doors, windows or furniture.</summary>
+        public void Clear()
+        {
+            Data = null;
+            EnsureData();
+            Edited = false;
+            _rejected.Clear();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Makes an empty model (no walls yet) so things can be added before a room exists.</summary>
+        public void EnsureData()
+        {
+            if (Data != null) return;
+            Data = new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0], ceilingHeight = 2.7f };
+            FloorY = 0f; // floor-level tracking: Unity y = 0 is the floor
+            Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// Replaces walls, doors and windows with ones built by the app (tapping or from the scan).
+        /// Furniture is kept, moved to the new floor height.
+        /// </summary>
+        public void SetBuilt(RoomData built, float floorY)
+        {
+            var old = Data?.furniture ?? new FurnitureData[0];
+            float shift = Data != null ? FloorY - floorY : 0f;
+            foreach (var f in old) f.center.z += shift;
+            built.furniture = old;
+            built.floorOutline ??= new Pt2[0];
+            Data = built;
+            FloorY = floorY;
+            Edited = true;
+            Changed?.Invoke();
+        }
+
         public void MarkEdited(bool structural)
         {
             Edited = true;
@@ -70,27 +107,50 @@ namespace RoomToRevit
         {
             if (Data == null) return null;
             var copy = JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data));
+            copy.walls = Array.FindAll(copy.walls ?? new WallData[0], w => !w.suggested);
+            var wallIds = new HashSet<string>();
+            foreach (var w in copy.walls) wallIds.Add(w.id);
+            copy.openings = Array.FindAll(copy.openings ?? new OpeningData[0],
+                o => !o.suggested && (string.IsNullOrEmpty(o.wallId) || wallIds.Contains(o.wallId)));
             copy.furniture = Array.FindAll(copy.furniture ?? new FurnitureData[0], f => !f.suggested);
             return copy;
         }
 
-        /// <summary>How many AI suggestions are waiting for Keep or Delete.</summary>
-        public int SuggestionCount => Data?.furniture == null ? 0 : Array.FindAll(Data.furniture, f => f.suggested).Length;
+        /// <summary>True for a grey guess (from the AI or the automatic room builder) not kept yet.</summary>
+        public bool IsSuggested(string id) =>
+            Wall(id)?.suggested == true || Opening(id)?.suggested == true || Furniture(id)?.suggested == true;
 
-        /// <summary>Keep an AI suggestion: it will be sent to Revit.</summary>
+        /// <summary>How many guesses are waiting for Keep or Delete.</summary>
+        public int SuggestionCount
+        {
+            get
+            {
+                if (Data == null) return 0;
+                int n = 0;
+                foreach (var w in Data.walls ?? new WallData[0]) if (w.suggested) n++;
+                foreach (var o in Data.openings ?? new OpeningData[0]) if (o.suggested) n++;
+                foreach (var f in Data.furniture ?? new FurnitureData[0]) if (f.suggested) n++;
+                return n;
+            }
+        }
+
+        /// <summary>Keep a guess: it will be sent to Revit. Keeping a door or window keeps its wall too.</summary>
         public void Keep(string id)
         {
-            var f = Furniture(id);
-            if (f == null || !f.suggested) return;
-            f.suggested = false;
+            var w = Wall(id); if (w != null) w.suggested = false;
+            var o = Opening(id);
+            if (o != null) { o.suggested = false; var host = Wall(o.wallId); if (host != null) host.suggested = false; }
+            var f = Furniture(id); if (f != null) f.suggested = false;
             MarkEdited(true);
         }
 
-        /// <summary>Keep every AI suggestion at once.</summary>
+        /// <summary>Keep every guess at once.</summary>
         public void KeepAll()
         {
-            if (Data?.furniture == null) return;
-            foreach (var f in Data.furniture) f.suggested = false;
+            if (Data == null) return;
+            foreach (var w in Data.walls ?? new WallData[0]) w.suggested = false;
+            foreach (var o in Data.openings ?? new OpeningData[0]) o.suggested = false;
+            foreach (var f in Data.furniture ?? new FurnitureData[0]) f.suggested = false;
             MarkEdited(true);
         }
 

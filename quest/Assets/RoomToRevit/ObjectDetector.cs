@@ -7,7 +7,10 @@
 // the Revit model as furniture (unless the room setup already has something there).
 // You can then fix it like any other element (ModelEditor), or delete it.
 //
-// Switch it on / off with the "AI" button on the menu.
+// "AI scan" on the menu runs one scan: for 20 seconds (or until you press it again) look slowly
+// around the room. When it ends, everything it saw at least twice is placed in the model as a
+// grey guess of the right kind and size (Keep / Delete in the menu). Revit then uses a matching
+// family for each kept piece. "Fully automatic" room building runs it for the whole scan.
 using System.Collections;
 using System.Collections.Generic;
 using Meta.XR;
@@ -18,8 +21,6 @@ namespace RoomToRevit
 {
     public class ObjectDetector : MonoBehaviour
     {
-        const string EnabledKey = "r2r_ai";
-
         [Tooltip("Lowest confidence (0..1) to count a detection.")]
         public float minScore = 0.35f;
         public float iouThreshold = 0.6f;
@@ -45,7 +46,10 @@ namespace RoomToRevit
             ["bench"] = ("other", 0.4f),
         };
 
-        public bool Enabled { get; private set; } = true;
+        /// <summary>True while an AI scan is running.</summary>
+        public bool Enabled { get; private set; }
+        public float SecondsLeft => Enabled && !float.IsInfinity(_until) ? Mathf.Max(0, _until - Time.time) : 0;
+        private float _until;
         public string Status { get; private set; } = "";
 
         private class Found
@@ -70,7 +74,6 @@ namespace RoomToRevit
 
         private IEnumerator Start()
         {
-            Enabled = PlayerPrefs.GetInt(EnabledKey, 1) == 1;
             _model = FindFirstObjectByType<RoomModel>();
             try
             {
@@ -94,19 +97,42 @@ namespace RoomToRevit
             while (true)
             {
                 yield return new WaitForSeconds(interval);
-                if (!Enabled) { ShowLabels(false); continue; }
+                if (!Enabled) continue;
+                if (Time.time >= _until) { StopScan(); continue; }
                 ShowLabels(true);
                 yield return LookOnce();
             }
         }
 
+        /// <summary>The AI scan button: starts a 20-second scan, or finishes the running one early.</summary>
         public void Toggle()
         {
+            if (Enabled) StopScan(); else StartScan(20f);
+        }
+
+        /// <summary>Start an AI scan for this many seconds (infinity: until StopScan).</summary>
+        public void StartScan(float seconds)
+        {
             if (_failed) return;
-            Enabled = !Enabled;
-            PlayerPrefs.SetInt(EnabledKey, Enabled ? 1 : 0);
-            PlayerPrefs.Save();
-            Status = Enabled ? "AI: looking for furniture..." : "";
+            _model?.EnsureData();
+            Enabled = true;
+            _until = Time.time + seconds;
+            Status = "AI scan: look slowly around the room...";
+        }
+
+        /// <summary>Ends the scan and places everything seen at least twice as grey guesses.</summary>
+        public void StopScan()
+        {
+            if (!Enabled) return;
+            Enabled = false;
+            int added = 0;
+            foreach (var f in _found)
+                if (f.ModelId == null && f.Seen >= 2 && AddToModel(f)) added++;
+            foreach (var f in _found) UpdateLabel(f);
+            int total = 0;
+            foreach (var f in _found) if (f.ModelId != null && f.ModelId != "skip") total++;
+            Status = $"AI scan done: {total} piece(s) of furniture placed as grey guesses. Keep or Delete them in EDIT.";
+            XrPointer.Buzz(0.3f);
         }
 
         private void OnDestroy()
@@ -238,21 +264,26 @@ namespace RoomToRevit
             best.Seen++;
             best.LastSeen = Time.time;
 
-            if (best.ModelId == null && best.Seen >= confirmAfter && _model != null && _model.Data != null)
-            {
-                var data = new FurnitureData
-                {
-                    kind = best.Kind,
-                    center = RoomModel.ToRevit(best.Centre, floorY),
-                    width = best.Width,
-                    depth = best.Depth,
-                    height = best.Height,
-                    // Unity yaw (x towards z) is the Revit angle (x towards y), since Revit y = Unity z.
-                    angle = best.Yaw,
-                };
-                best.ModelId = _model.AddFound(data) ?? "skip"; // "skip": room setup already has it
-            }
+            if (best.ModelId == null && best.Seen >= confirmAfter) AddToModel(best);
             UpdateLabel(best);
+        }
+
+        private bool AddToModel(Found f)
+        {
+            if (_model == null) return false;
+            _model.EnsureData();
+            var data = new FurnitureData
+            {
+                kind = f.Kind,
+                center = RoomModel.ToRevit(f.Centre, _model.FloorY),
+                width = f.Width,
+                depth = f.Depth,
+                height = f.Height,
+                // Unity yaw (x towards z) is the Revit angle (x towards y), since Revit y = Unity z.
+                angle = f.Yaw,
+            };
+            f.ModelId = _model.AddFound(data) ?? "skip"; // "skip": already in the model
+            return f.ModelId != "skip";
         }
 
         // ---------- Labels and status ----------
@@ -273,7 +304,7 @@ namespace RoomToRevit
             }
             bool added = f.ModelId != null && f.ModelId != "skip";
             string title = char.ToUpper(f.Kind[0]) + f.Kind.Substring(1);
-            f.Label.text = added ? $"{title}  (added)" : f.ModelId == "skip" ? $"{title}  (in room setup)" : $"{title}?";
+            f.Label.text = added ? $"{title}  (placed)" : f.ModelId == "skip" ? $"{title}  (already there)" : $"{title}?";
             f.Label.color = added ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.9f, 0.4f);
             f.Label.transform.position = f.Centre + Vector3.up * (f.Height + 0.08f);
         }
@@ -300,7 +331,9 @@ namespace RoomToRevit
                 if (f.ModelId != null && f.ModelId != "skip") added++;
                 else if (f.ModelId == null) pending++;
             }
-            Status = Enabled ? $"AI: {added} added to the model, {pending} being checked." : "";
+            if (!Enabled) return;
+            string time = float.IsInfinity(_until) ? "" : $" {SecondsLeft:0} s left.";
+            Status = $"AI scan:{time} Look slowly around. {added} placed, {pending} being checked.";
         }
 
         /// <summary>Forget everything found (after Undo all edits or a new room).</summary>

@@ -101,6 +101,26 @@ namespace RoomToRevit
             if (IsScanning) RequestCameraPermission();
             else Status = $"Paused: {_count:N0} points. X or menu = resume.";
         }
+        /// <summary>Start capturing everything in view, in any mode (fully automatic room building).</summary>
+        public void StartScanningAnyMode()
+        {
+            if (IsScanning) return;
+            IsScanning = true;
+            RequestCameraPermission();
+        }
+
+        /// <summary>Adds the scanned dots within radius of c (Unity coordinates) to list. Returns how many.</summary>
+        public int PointsNear(Vector3 c, float radius, List<Vector3> list, int max = 4000)
+        {
+            float r2 = radius * radius; int added = 0;
+            for (int k = 0; k < _count && added < max; k++)
+            {
+                Vector3 p = _posSum[k] / _hits[k];
+                if ((p - c).sqrMagnitude <= r2) { list.Add(p); added++; }
+            }
+            return added;
+        }
+
         public void Pause()
         {
             if (!IsScanning) return;

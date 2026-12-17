@@ -67,13 +67,25 @@ If step 4 fails, copy the red error text and send it.
    and drag; it stays at that spot in your view. The **≡ menu button** on the left controller
    hides or shows it.
    At the top, pick a mode:
-   - **Revit model**: walls, doors, windows and furniture from the headset's room setup.
-     **Scan room** opens Meta's room setup (mark walls, doors, windows, desks, tables...).
+   - Menu buttons are **icons**: point at one for a second and its name shows above it.
+   - **Revit model**: walls, doors, windows and furniture, built by the app itself (Meta's
+     room setup is not used). BUILD THE ROOM has three ways:
+     - **Tap walls**: point and pull the trigger at the floor, then the ceiling (or Next to
+       use 2.7 m), then each wall in turn going round the room (anywhere on the wall: it
+       measures the real surface). **Next** closes the room; corners are worked out where
+       walls meet. Then doors and windows: pick **Door** or **Window**, point at one corner,
+       then the opposite corner. **Undo** removes the last tap. **Finish** when done.
+     - **Auto from scan, then fix**: after scanning dots in Point cloud mode, it finds the
+       floor, ceiling, walls, doors and windows in them and shows them as grey guesses.
+     - **Fully automatic**: press it and walk round looking at every wall, floor to ceiling,
+       and the furniture. It scans dots and runs the AI scan at the same time. **Finish**
+       builds the room, keeps everything and sends it to Revit.
+     **Start over** empties the room.
      Fix the model with the controller: **trigger** on an element selects it, **hold grip**
      to grab and move it (twist your wrist to turn furniture; stick up/down pushes it away or
      pulls it closer), the **stick** resizes the selected element. The EDIT buttons change
      its type (door/window, desk/table/chair...), make it lower or taller, turn it 90°, or
-     delete it. **Undo all edits** goes back to the room setup.
+     delete it.
      **Send to Revit** sends only the model: walls, doors, windows, furniture.
    - **Point cloud**: the right controller is a **scanner gun**. It shows a square on the
      room (green = can measure there, red = can't). Hold the **trigger** and only what is
@@ -93,20 +105,22 @@ If step 4 fails, copy the red error text and send it.
      earlier measurements). In **Editing**, point at a line or end dot and pull the trigger to
      select it; hold on an end dot and drag to move it; **Delete** / **Clear all**.
      **Units** switches m, cm, mm, ft-in. The **Measure** layer button shows or hides them.
-   - **AI finder** (button at the top of the menu): while you look around, an AI on the
-     headset (offline) recognises chairs, sofas, beds, tables, TVs, plants, toilets, sinks,
-     fridges and ovens, and labels them. Each find shows as a **grey box**: a guess. Select it
+   - **AI scan** (button at the top of the menu): press it and look slowly round the room for
+     20 seconds (press again to finish early). An AI on the headset (offline) recognises
+     chairs, sofas, beds, tables, TVs, plants, toilets, sinks, fridges and ovens and places a
+     box of the right kind and size for each; Revit uses a matching family. Each find shows
+     as a **grey box**: a guess. Select it
      and press **Keep** to make it real furniture (purple), or **Delete** to drop it (the AI
-     won't suggest it there again). **Keep all** keeps every guess at once. Only purple
-     furniture is sent to Revit.
+     won't suggest it there again). **Keep all** keeps every guess at once. Only kept
+     (coloured) elements are sent to Revit; the automatic room builder's walls, doors and
+     windows work the same way.
    - **Bare hands** work too (put the controllers down): point with your hand, pinch thumb +
      index to press / select / capture, pinch thumb + middle finger to grab and move. Hands
      have no stick, so use the menu for density. Use the menu like Quest's own: bring your
      index fingertip to it and **tap** buttons, or slide along a slider. **Pinch** next to the
      menu (not on a button) to grab it and move it with your hand.
    - Next to the controller the scanner gun shows **density, distance and spray size**.
-   - Buttons still work: **A** send, **B** save on headset, **X** start/pause scan,
-     **Y** reload the room.
+   - Buttons still work: **A** send, **B** save on headset, **X** start/pause scan.
    - If the PC is never found, type the PC address shown in Revit into **Pc Address** on the
      `Room To Revit` object in Unity, and build again.
 5. Measure 2 or 3 walls with a tape, corner to corner, plus the ceiling height. In Revit

@@ -33,6 +33,7 @@ namespace RoomToRevit
         public Pt2 normal;     // horizontal unit vector pointing INTO the room
         public float baseZ;
         public float height;
+        public bool suggested; // built automatically and not kept yet: stays on the headset
     }
 
     [Serializable]
@@ -44,6 +45,7 @@ namespace RoomToRevit
         public Pt3 center;
         public float width;
         public float height;
+        public bool suggested; // found automatically and not kept yet: stays on the headset
     }
 
     [Serializable]

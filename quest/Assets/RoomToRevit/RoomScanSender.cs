@@ -70,7 +70,7 @@ namespace RoomToRevit
             // With the floating menu, status shows there instead of a head-locked text.
             if (FindFirstObjectByType<HudMenu>() == null) CreateStatusText();
             StartDiscovery();
-            MRUK.Instance.RegisterSceneLoadedCallback(OnSceneLoaded);
+            _statusText = "Build the room in Revit model mode: Tap walls, Auto from scan, or Fully automatic.";
         }
 
         private void OnDestroy()
@@ -94,7 +94,6 @@ namespace RoomToRevit
         {
             if (OVRInput.GetDown(OVRInput.Button.One)) SendRoom(true);
             if (OVRInput.GetDown(OVRInput.Button.Two)) SendRoom(false);
-            if (OVRInput.GetDown(OVRInput.Button.Four)) ReloadRoom();
 
             string pc = TargetPc();
             string pcLine = string.IsNullOrEmpty(pc)
@@ -122,8 +121,15 @@ namespace RoomToRevit
             float floorY = model != null && model.Data != null ? model.FloorY : 0f; // without a room, the tracking floor
             if (data == null)
             {
-                if (!cloud) { _statusText = "No room yet. Press Scan room in the menu (or run Space Setup), then Reload room."; return; }
+                if (!cloud) { _statusText = "No room yet. Build it in Revit model mode: Tap walls, Auto from scan, or Fully automatic."; return; }
                 data = new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
+            }
+            if (!cloud && (data.walls == null || data.walls.Length == 0))
+            {
+                _statusText = model != null && model.SuggestionCount > 0
+                    ? "The walls are still grey guesses: Keep them (EDIT > Keep all) before sending."
+                    : "No walls yet. Build the room: Tap walls, Auto from scan, or Fully automatic.";
+                return;
             }
             data.capturedAt = DateTime.UtcNow.ToString("o");
             data.device = SystemInfo.deviceModel;

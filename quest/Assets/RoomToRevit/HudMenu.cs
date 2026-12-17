@@ -50,6 +50,13 @@ namespace RoomToRevit
 
         private HudButton _scanBtn, _modelBtn, _meshBtn, _cloudBtn, _modelTab, _cloudTab, _handle, _corner;
         private HudButton _typeBtn, _turnBtn, _keepBtn;
+        private RoomBuilderTool _builder;
+        private GameObject _buildGroup;
+        private TextMesh _buildInfo;
+        private HudButton _nextBtn, _doorBtn, _windowBtn, _tapBtn, _autoBtn, _fullBtn;
+        private GameObject _tip;
+        private TextMesh _tipText;
+        private float _hoverSince;
         private GameObject _modelGroup, _cloudGroup, _editGroup;
 
         // Moving and resizing
@@ -88,6 +95,7 @@ namespace RoomToRevit
             if (FindFirstObjectByType<ScannerGun>() == null) gameObject.AddComponent<ScannerGun>();
             if (FindFirstObjectByType<ObjectDetector>() == null) gameObject.AddComponent<ObjectDetector>();
             if (FindFirstObjectByType<MeasureTool>() == null) gameObject.AddComponent<MeasureTool>();
+            if (FindFirstObjectByType<RoomBuilderTool>() == null) gameObject.AddComponent<RoomBuilderTool>();
         }
 
         private void Start()
@@ -99,6 +107,7 @@ namespace RoomToRevit
             _gun = FindFirstObjectByType<ScannerGun>();
             _ai = FindFirstObjectByType<ObjectDetector>();
             _measure = FindFirstObjectByType<MeasureTool>();
+            _builder = FindFirstObjectByType<RoomBuilderTool>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _follow = PlayerPrefs.GetInt(FollowKey, 0) == 1;
             BuildPanel();
@@ -122,22 +131,27 @@ namespace RoomToRevit
             float top = PanelH / 2 - 0.04f;
             Text(_panel, "Room to Revit", new Vector3(-PanelW / 2 + 0.025f, top, -0.001f), 0.0016f * 1.3f, TextColor, TextAnchor.UpperLeft, FontStyle.Bold);
             _pinBtn = Button(_panel, "Fixed in room", PanelW / 2 - 0.025f - 0.055f, top - 0.012f, 0.11f, 0.03f, ToggleFollow);
-            _aiBtn = Button(_panel, "AI finder", PanelW / 2 - 0.025f - 0.11f - 0.01f - 0.04f, top - 0.012f, 0.08f, 0.03f, () => _ai?.Toggle());
+            _aiBtn = Button(_panel, "AI scan", PanelW / 2 - 0.025f - 0.11f - 0.01f - 0.04f, top - 0.012f, 0.08f, 0.03f, () => _ai?.Toggle());
             _status = Text(_panel, "", new Vector3(-PanelW / 2 + 0.025f, top - 0.035f, -0.001f), 0.0011f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
 
             // Mode tabs
             float y = 0.155f;
-            _modelTab = Button(_panel, "Revit model", Col(0, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Model, false));
-            _cloudTab = Button(_panel, "Point cloud", Col(1, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.PointCloud, false));
-            _measureTab = Button(_panel, "Measure", Col(2, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Measure, false));
+            _modelTab = Button(_panel, "Revit model", Col(0, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Model, false), withText: true);
+            _cloudTab = Button(_panel, "Point cloud", Col(1, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.PointCloud, false), withText: true);
+            _measureTab = Button(_panel, "Measure", Col(2, 3), y, ColW(3), 0.045f, () => SetMode(ScanMode.Measure, false), withText: true);
 
             // Mode-specific scan buttons
             y = 0.085f;
             _modelGroup = Group("Model buttons");
-            Section(_modelGroup.transform, "ROOM", y);
-            Button(_modelGroup.transform, "Scan room", Col(0, 3), y - 0.035f, ColW(3), 0.05f, () => _sender?.ScanRoom());
-            Button(_modelGroup.transform, "Reload room", Col(1, 3), y - 0.035f, ColW(3), 0.05f, () => _sender?.ReloadRoom());
-            Button(_modelGroup.transform, "Undo all edits", Col(2, 3), y - 0.035f, ColW(3), 0.05f, () => { _ai?.Forget(); FindFirstObjectByType<RoomModel>()?.ResetFromRoom(); });
+            Section(_modelGroup.transform, "BUILD THE ROOM", y);
+            Button(_modelGroup.transform, "Start over (empty room)", Col(0, 4), y - 0.035f, ColW(4), 0.05f, () =>
+            {
+                _builder?.Cancel(); _ai?.Forget();
+                FindFirstObjectByType<RoomModel>()?.Clear();
+            });
+            _tapBtn = Button(_modelGroup.transform, "Tap walls", Col(1, 4), y - 0.035f, ColW(4), 0.05f, () => _builder?.StartTap());
+            _autoBtn = Button(_modelGroup.transform, "Auto from scan, then fix", Col(2, 4), y - 0.035f, ColW(4), 0.05f, () => _builder?.RunAuto());
+            _fullBtn = Button(_modelGroup.transform, "Fully automatic", Col(3, 4), y - 0.035f, ColW(4), 0.05f, () => _builder?.FullAuto());
 
             _cloudGroup = Group("Point cloud buttons");
             Section(_cloudGroup.transform, "SCAN", y);
@@ -199,6 +213,17 @@ namespace RoomToRevit
             Button(_editGroup.transform, "Delete", Col(4, 5), by, bw, bh, () => _editor?.DeleteSelected());
             _editHint = Text(_editGroup.transform, "", new Vector3(-PanelW / 2 + 0.025f, by - 0.04f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
 
+            // Building the room (same spot as EDIT, while Tap walls / Full auto runs)
+            _buildGroup = Group("Build buttons");
+            Section(_buildGroup.transform, "BUILDING", y);
+            Button(_buildGroup.transform, "Undo", Col(0, 5), by, bw, bh, () => _builder?.Undo());
+            _nextBtn = Button(_buildGroup.transform, "Next step", Col(1, 5), by, bw, bh, () => _builder?.Next(), primary: true);
+            _doorBtn = Button(_buildGroup.transform, "Door", Col(2, 5), by, bw, bh, () => _builder?.SetOpeningKind(true));
+            _windowBtn = Button(_buildGroup.transform, "Window", Col(3, 5), by, bw, bh, () => _builder?.SetOpeningKind(false));
+            Button(_buildGroup.transform, "Stop", Col(4, 5), by, bw, bh, () => { if (_builder != null && _builder.Current == RoomBuilderTool.Step.Openings) _builder.Done(); else _builder?.Cancel(); });
+            _buildInfo = Text(_buildGroup.transform, "", new Vector3(-PanelW / 2 + 0.025f, by - 0.035f, -0.001f), 0.0009f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+            _buildGroup.SetActive(false);
+
             Text(_panel, "Grip (or middle-finger pinch) anywhere: move.  Corner: resize.  ≡: bring here / hide", new Vector3(0, -PanelH / 2 + 0.016f, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
 
             // Resize handle, bottom right corner
@@ -240,12 +265,24 @@ namespace RoomToRevit
         private void Section(Transform parent, string title, float y) =>
             Text(parent, title, new Vector3(-PanelW / 2 + 0.025f, y, -0.001f), 0.0009f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
 
-        private HudButton Button(Transform parent, string label, float x, float y, float w, float h, Action onClick, bool primary = false)
+        private HudButton Button(Transform parent, string label, float x, float y, float w, float h, Action onClick, bool primary = false, bool withText = false)
         {
             var go = Quad(parent, label == "" ? "Handle" : label, new Vector2(w, h), new Vector3(x, y, -0.002f), primary ? OnColor : ButtonColor, 0.012f);
             var col = go.AddComponent<BoxCollider>();
             col.size = new Vector3(1, 1, 0.01f);
-            if (label != "")
+            TextMesh icon = null, value = null;
+            bool hasIcon = label != "" && Icon.For.TryGetValue(label, out char glyph) && Icon.Font != null;
+            if (hasIcon)
+            {
+                // An icon; the name shows when you point at it for a second.
+                icon = Text(go.transform, glyph.ToString(), new Vector3(withText ? -0.34f : 0, 0, -0.001f), h * 0.05f, TextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+                icon.font = Icon.Font; icon.GetComponent<MeshRenderer>().sharedMaterial = Icon.Font.material;
+                icon.transform.localScale = new Vector3(1f / w, 1f / h, 1f);
+                value = Text(go.transform, "", new Vector3(withText ? 0.1f : 0.18f, 0, -0.001f), 0.0009f, TextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+                value.transform.localScale = new Vector3(1f / w, 1f / h, 1f);
+                if (withText) { value.text = label; value.characterSize = 0.0011f; }
+            }
+            else if (label != "")
             {
                 var t = Text(go.transform, label, new Vector3(0, 0, -0.001f), 0.0011f, TextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
                 t.transform.localScale = new Vector3(1f / w, 1f / h, 1f); // undo the quad's scale
@@ -253,6 +290,7 @@ namespace RoomToRevit
             }
             var b = go.AddComponent<HudButton>();
             b.Init(go.GetComponent<Renderer>(), primary ? OnColor : ButtonColor, onClick);
+            if (hasIcon) b.InitIcon(icon, withText ? null : value, label, w);
             _buttons.Add(b);
             return b;
         }
@@ -429,6 +467,7 @@ namespace RoomToRevit
 
             RefreshLabels();
             UpdatePointer();
+            UpdateTooltip();
         }
 
         private bool IsInView()
@@ -446,23 +485,43 @@ namespace RoomToRevit
                 string s = _sender != null ? _sender.StatusText : "";
                 if (RoomModel.Mode == ScanMode.PointCloud && _scan != null && _scan.Status != "") s += "\n" + _scan.Status;
                 if (_ai != null && _ai.Status != "") s += "\n" + _ai.Status;
+                if (RoomModel.Mode == ScanMode.Model && _builder != null && !_builder.Active && _builder.Status != "") s += "\n" + _builder.Status;
                 _status.text = Wrap(s, 70);
             }
             _aiBtn?.SetOn(_ai != null && _ai.Enabled);
+            if (_builder != null)
+            {
+                bool building = RoomModel.Mode == ScanMode.Model && _builder.Active;
+                if (_buildGroup.activeSelf != building) _buildGroup.SetActive(building);
+                bool editOn = RoomModel.Mode == ScanMode.Model && !building;
+                if (_editGroup.activeSelf != editOn) _editGroup.SetActive(editOn);
+                _tapBtn?.SetOn(_builder.Active && _builder.Current != RoomBuilderTool.Step.FullScan);
+                _autoBtn?.SetOn(_builder.Busy);
+                _fullBtn?.SetOn(_builder.Current == RoomBuilderTool.Step.FullScan);
+                bool openings = _builder.Current == RoomBuilderTool.Step.Openings;
+                _doorBtn?.SetOn(openings && _builder.DoorNext);
+                _windowBtn?.SetOn(openings && !_builder.DoorNext);
+                bool finish = _builder.Current == RoomBuilderTool.Step.FullScan || openings;
+                _nextBtn?.SetLabel(finish ? "Finish" : _builder.Current == RoomBuilderTool.Step.Walls ? "Next: close the room" : "Next step (skip)");
+                _nextBtn?.SetIcon(finish ? Icon.Finish : Icon.Next);
+                if (_buildInfo != null) _buildInfo.text = Wrap(_builder.Status, 75);
+            }
             if (_measure != null)
             {
                 _measureStateBtn?.SetOn(_measure.Mode == MeasureTool.State.Measure);
                 _measureEditBtn?.SetOn(_measure.Mode == MeasureTool.State.Edit);
                 _unitsBtn?.SetLabel("Units: " + _measure.UnitLabel);
+                _unitsBtn?.SetValue(_measure.UnitLabel);
                 _measureLayerBtn?.SetOn(_measure.Visible);
                 if (_measureInfo != null) _measureInfo.text = $"{_measure.Count} measurement(s).  " + _measure.Describe();
             }
             if (_pinBtn != null)
             {
                 _pinBtn.SetLabel(_follow ? "Follows me" : "Fixed in room");
+                _pinBtn.SetIcon(_follow ? Icon.Follow : Icon.Pin);
                 _pinBtn.SetOn(_follow);
             }
-            if (_densityBtn != null && _scan != null) _densityBtn.SetLabel("Density " + _scan.DensityLabel);
+            if (_densityBtn != null && _scan != null) { _densityBtn.SetLabel("Density " + _scan.DensityLabel); _densityBtn.SetValue(_scan.DensityLabel); }
             bool gunOn = _gun != null && _gun.Enabled;
             _gunBtn?.SetOn(gunOn);
             if (_scanBtn != null && _scan != null)
@@ -470,6 +529,7 @@ namespace RoomToRevit
                 // With the scanner gun on, this button switches the gun between spraying and deleting points.
                 _scanBtn.SetLabel(gunOn ? (_gun.Erasing ? "Gun: Delete" : "Gun: Spray") : _scan.IsScanning ? "Pause scan" : (_scan.CellCount > 0 ? "Resume scan" : "Start scan"));
                 _scanBtn.SetOn(gunOn ? _gun.Erasing : _scan.IsScanning);
+                _scanBtn.SetIcon(gunOn ? (_gun.Erasing ? Icon.Erase : Icon.Spray) : _scan.IsScanning ? Icon.Pause : Icon.Play);
             }
             if (_layers != null)
             {
@@ -484,15 +544,17 @@ namespace RoomToRevit
                 bool guess = sel && _editor.SelectedIsSuggestion;
                 int waiting = _model2 != null ? _model2.SuggestionCount : 0;
                 _editInfo.text = sel ? _editor.Describe()
-                    : waiting > 0 ? $"{waiting} AI guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
+                    : waiting > 0 ? $"{waiting} guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
                     : "Point at a wall, door, window or furniture and pull the trigger.";
                 _editHint.text = sel
                     ? "Hold grip: move (twist wrist to turn).  Stick: resize.  Trigger on empty space: done."
-                    : "Furniture shows as purple boxes, AI guesses in grey. Only purple goes to Revit.";
+                    : "Grey = guesses (AI scan, automatic builder). Only coloured elements go to Revit.";
                 _typeBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
                 _turnBtn.gameObject.SetActive(sel && _editor.SelectedIsFurniture && !guess);
                 _keepBtn.gameObject.SetActive(guess || (!sel && waiting > 0));
-                _keepBtn.SetLabel(guess ? "Keep" : $"Keep all ({waiting})");
+                _keepBtn.SetLabel(guess ? "Keep (send it to Revit)" : $"Keep all guesses ({waiting})");
+                _keepBtn.SetIcon(guess ? Icon.Keep : Icon.KeepAll);
+                _keepBtn.SetValue(guess ? "" : waiting.ToString());
                 foreach (Transform t in _editGroup.transform)
                     if (t.GetComponent<HudButton>() != null && t != _typeBtn.transform && t != _turnBtn.transform && t != _keepBtn.transform)
                         t.gameObject.SetActive(sel);
@@ -645,7 +707,12 @@ namespace RoomToRevit
                 hitBtn.Click();
             }
 
-            if (modelMode)
+            if (modelMode && _builder != null && _builder.Active)
+            {
+                float? b = _builder.HandlePointer(ray, overUi);
+                if (b.HasValue) dist = b.Value;
+            }
+            else if (modelMode)
             {
                 float? grab = _editor.HandlePointer(ray, hitPick, pickDist, overUi, rot);
                 if (grab.HasValue) dist = grab.Value;
@@ -758,6 +825,30 @@ namespace RoomToRevit
             _hover?.SetHover(false);
             _hover = b;
             _hover?.SetHover(true);
+            _hoverSince = Time.time;
+            if (_tip != null) _tip.SetActive(false);
+        }
+
+        /// <summary>Point at an icon for a second: its name shows above it.</summary>
+        private void UpdateTooltip()
+        {
+            if (_tip == null)
+            {
+                _tip = Quad(_panel, "Tooltip", new Vector2(0.1f, 0.03f), Vector3.zero, new Color(0.05f, 0.05f, 0.07f, 0.95f), 0.012f);
+                _tipText = Text(_tip.transform, "", new Vector3(0, 0, -0.001f), 0.0011f, TextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+                _tip.SetActive(false);
+            }
+            bool show = _hover != null && _hover.Tooltip != null && Time.time - _hoverSince > 1f && _hover.gameObject.activeInHierarchy;
+            if (!show) { if (_tip.activeSelf) _tip.SetActive(false); return; }
+            float w = Mathf.Clamp(_hover.Tooltip.Length * 0.0068f + 0.02f, 0.05f, PanelW);
+            Vector3 local = _panel.InverseTransformPoint(_hover.transform.position);
+            float h = _hover.transform.lossyScale.y / Mathf.Max(_panel.lossyScale.y, 1e-4f);
+            float x = Mathf.Clamp(local.x, -PanelW / 2 + w / 2, PanelW / 2 - w / 2);
+            _tip.transform.localPosition = new Vector3(x, local.y + h / 2 + 0.02f, -0.006f);
+            _tip.transform.localScale = new Vector3(w, 0.03f, 1);
+            _tipText.transform.localScale = new Vector3(1f / w, 1f / 0.03f, 1f);
+            _tipText.text = _hover.Tooltip;
+            if (!_tip.activeSelf) _tip.SetActive(true);
         }
     }
 
@@ -784,7 +875,36 @@ namespace RoomToRevit
         public void Click() { try { _click?.Invoke(); } catch (Exception e) { Debug.LogException(e); } }
         public void SetHover(bool h) { if (_hover != h) { _hover = h; Apply(); } }
         public void SetOn(bool on) { if (_on != on) { _on = on; Apply(); } }
-        public void SetLabel(string s) { if (_label != null && _label.text != s) _label.text = s; }
+        public void SetLabel(string s)
+        {
+            if (_icon != null) { Tooltip = s; return; }
+            if (_label != null && _label.text != s) _label.text = s;
+        }
+
+        // Icon buttons
+        private TextMesh _icon, _value;
+        private float _w;
+        /// <summary>Name shown when you point at the icon for a second (null: a text button).</summary>
+        public string Tooltip { get; private set; }
+
+        public void InitIcon(TextMesh icon, TextMesh value, string name, float w)
+        {
+            _icon = icon; _value = value; Tooltip = name; _w = w;
+        }
+
+        public void SetIcon(char glyph)
+        {
+            if (_icon != null && (_icon.text.Length != 1 || _icon.text[0] != glyph)) _icon.text = glyph.ToString();
+        }
+
+        /// <summary>A short value next to the icon (density, units, count); empty: icon only.</summary>
+        public void SetValue(string v)
+        {
+            if (_value == null || _value.text == v) return;
+            _value.text = v;
+            var p = _icon.transform.localPosition;
+            _icon.transform.localPosition = new Vector3(string.IsNullOrEmpty(v) ? 0 : -0.25f, p.y, p.z);
+        }
 
         private void Apply()
         {
