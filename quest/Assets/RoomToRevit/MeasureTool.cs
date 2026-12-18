@@ -154,6 +154,45 @@ namespace RoomToRevit
             _draftHeight = false;
         }
 
+        // ---------- Draw box (3D modeling): the same taps as a Volume, but the result becomes an object ----------
+
+        /// <summary>True while 3D modeling's "Draw box" tool is on.</summary>
+        public bool BoxActive => _boxDone != null;
+        private Action<List<Vector3>, Vector3, float> _boxDone;
+        private Transform _boxRoot;
+
+        /// <summary>Tap the base corners, close on the first one, then tap the top; done gets (base, up, height). Stays on for the next box.</summary>
+        public void StartBox(Action<List<Vector3>, Vector3, float> done)
+        {
+            CancelDraft();
+            _boxDone = done;
+            if (_boxRoot == null) _boxRoot = new GameObject("Draw box").transform;
+            _boxRoot.gameObject.SetActive(true);
+        }
+
+        public void StopBox()
+        {
+            if (_boxDone == null) return;
+            CancelDraft();
+            _boxDone = null;
+            if (_cursor != null) _cursor.gameObject.SetActive(false);
+        }
+
+        public string BoxHelp()
+        {
+            if (_draft == null) return "Draw box: tap the corners of its base, tap the first corner again to close, then tap its top.  Grip: cancel.";
+            if (_draftHeight) return "Now point at the top of the object and pull the trigger.";
+            return $"{_draft.P.Count} corner(s). Tap the first corner to close.  Grip: cancel.";
+        }
+
+        /// <summary>Called by the menu in 3D modeling while Draw box is on.</summary>
+        public float? HandleBoxPointer(Ray ray, bool overUi)
+        {
+            if (_raycaster == null) _raycaster = FindFirstObjectByType<EnvironmentRaycastManager>();
+            if (overUi) { _cursor.gameObject.SetActive(false); return null; }
+            return MeasurePointer(ray);
+        }
+
         // ---------- Pointer (called by the menu in measurement mode) ----------
 
         /// <summary>Returns the laser length to draw, or null for the default.</summary>
@@ -211,7 +250,7 @@ namespace RoomToRevit
             if (hit) p = Snap(p);
             // Closing an area: within 5 cm of the first corner (measured across the laser, so it
             // snaps even when the depth reading there is a little off, or misses).
-            if (_draft != null && !_draftHeight && Tool != Kind.Length && _draft.P.Count >= 3
+            if (_draft != null && !_draftHeight && (Tool != Kind.Length || BoxActive) && _draft.P.Count >= 3
                 && DistanceToRay(ray, _draft.P[0], out float tc) < CloseDistance && tc > 0)
             { p = _draft.P[0]; closing = true; hit = true; }
             _cursor.gameObject.SetActive(hit);
@@ -237,7 +276,7 @@ namespace RoomToRevit
         {
             if (_draft == null)
             {
-                _draft = NewItem(Tool);
+                _draft = NewItem(BoxActive ? Kind.Volume : Tool);
                 _draft.P.Add(p);
                 Refresh(_draft, p);
                 return;
@@ -249,7 +288,7 @@ namespace RoomToRevit
                 Finish();
                 return;
             }
-            if (Tool == Kind.Length)
+            if (Tool == Kind.Length && !BoxActive)
             {
                 if (Vector3.Distance(_draft.P[0], p) < 0.005f) return;
                 _draft.P.Add(p);
@@ -258,7 +297,7 @@ namespace RoomToRevit
             }
             if (closing)
             {
-                if (Tool == Kind.Area) { Finish(); return; }
+                if (Tool == Kind.Area && !BoxActive) { Finish(); return; }
                 // Volume: height goes straight up for a floor-like base, otherwise out of the base.
                 Vector3 n = Normal(_draft.P);
                 _draft.Dir = Mathf.Abs(n.y) > 0.7f ? Vector3.up : n;
@@ -274,6 +313,13 @@ namespace RoomToRevit
             var done = _draft;
             _draft = null;          // no longer "being made": the closing side is drawn
             _draftHeight = false;
+            if (BoxActive)
+            {
+                // The box tool hands the shape over and draws nothing itself.
+                Destroy(done.Root);
+                _boxDone(done.P, done.Dir, done.H);
+                return;
+            }
             _items.Add(done);
             Refresh(done);
         }
@@ -335,7 +381,7 @@ namespace RoomToRevit
         private Item NewItem(Kind k)
         {
             var it = new Item { K = k, Root = new GameObject("Measurement " + k) };
-            it.Root.transform.SetParent(_root, false);
+            it.Root.transform.SetParent(BoxActive ? _boxRoot : _root, false);
             it.Label = NewLabel(it.Root.transform);
             return it;
         }

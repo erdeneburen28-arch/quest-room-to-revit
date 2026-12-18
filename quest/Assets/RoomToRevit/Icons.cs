@@ -92,6 +92,7 @@ namespace RoomToRevit
             ["Export as Revit"] = '\ue2c4', // file_download
             ["Open files"] = '\ue2c7',      // folder
             ["Voice typing"] = '\ue029',    // mic
+            ["Draw box"] = '\ue146',        // add_box
             ["Quit app"] = '\ue8ac',        // power_settings_new
             ["Save on headset"] = '\ue161', // save
             ["Export files"] = '\ue2c4',    // file_download

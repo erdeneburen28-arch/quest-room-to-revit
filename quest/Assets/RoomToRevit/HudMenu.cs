@@ -76,7 +76,25 @@ namespace RoomToRevit
         private RoomBuilderTool _builder;
         private ObjectEditTool _objEdit;
         private ObjectDetector _ai;
-        private HudButton _wallsAutoBtn, _tapBtn, _aiBtn, _selectBtn, _shapeBtn, _objUndoBtn;
+        private HudButton _wallsAutoBtn, _tapBtn, _aiBtn, _selectBtn, _shapeBtn, _objUndoBtn, _boxBtn;
+
+        // Draw box: tap a base and a top like Measure > Volume; it becomes an object you can type, move and send.
+        private bool DrawingBox => _measure != null && _measure.BoxActive;
+
+        private void StartDrawBox()
+        {
+            if (_measure == null) return;
+            _objEdit?.Off();
+            _editor?.Deselect();
+            _measure.StartBox((pts, up, h) =>
+            {
+                string id = _model2?.AddDrawnBox(pts, up, h);
+                XrPointer.Buzz(0.4f);
+                if (id != null) { _measure.StopBox(); _editor?.Select(id); }
+            });
+        }
+
+        private void StopDrawBox() => _measure?.StopBox();
         private HudButton _keepBtn, _typeBtn, _copyBtn, _deleteBtn;
         private GameObject _toolsGroup, _buildGroup, _aiGroup;
         private HudButton _editTab, _aiTab, _aiScanBtn, _aiKeepAllBtn, _aiDotsBtn;
@@ -263,9 +281,10 @@ namespace RoomToRevit
             _toolsGroup = new GameObject("Tools"); _toolsGroup.transform.SetParent(g, false);
             var t = _toolsGroup.transform;
             Section(t, "TOOLS", MRow2 + 0.03f);
-            _selectBtn = Button(t, "Select", Col(0, 3), MRow2, ColW(3), MH, () => { _objEdit?.Off(); }, withText: true);
-            _shapeBtn = Button(t, "Edit shape", Col(1, 3), MRow2, ColW(3), MH, () => { if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); } }, withText: true);
-            _objUndoBtn = Button(t, "Undo last change (Y)", Col(2, 3), MRow2, ColW(3), MH, () => _objEdit?.Undo());
+            _selectBtn = Button(t, "Select", Col(0, 4), MRow2, ColW(4), MH, () => { StopDrawBox(); _objEdit?.Off(); }, withText: true);
+            _shapeBtn = Button(t, "Edit shape", Col(1, 4), MRow2, ColW(4), MH, () => { StopDrawBox(); if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); } }, withText: true);
+            _boxBtn = Button(t, "Draw box", Col(2, 4), MRow2, ColW(4), MH, StartDrawBox, withText: true);
+            _objUndoBtn = Button(t, "Undo last change (Y)", Col(3, 4), MRow2, ColW(4), MH, () => _objEdit?.Undo());
 
             Section(t, "SELECTED", MRow3 + 0.03f);
             _keepBtn = Button(t, "Keep", Col(0, 4), MRow3, ColW(4), MH, () =>
@@ -329,6 +348,7 @@ namespace RoomToRevit
             AiTab = on;
             if (on)
             {
+                StopDrawBox();
                 _objEdit?.Off();
                 _editor?.Deselect();
                 _ai?.StartScan(float.PositiveInfinity);
@@ -793,7 +813,7 @@ namespace RoomToRevit
             _meshTab.SetOn(mesh);
             _measureTab.SetOn(meas);
             if (!meas) _measure?.Leave();
-            if (!model) { _editor?.Deselect(); SetAiTab(false); }
+            if (!model) { _editor?.Deselect(); SetAiTab(false); StopDrawBox(); }
             if (!cloud) _scan?.Pause();
             if (model && _layers != null && !_layers.IsOn(LayerView.Layer.Model)) _layers.SetModel(true);
             if (cloud && _layers != null && !_layers.IsOn(LayerView.Layer.PointCloud)) _layers.SetPointCloud(true);
@@ -821,6 +841,7 @@ namespace RoomToRevit
                         XrPointer.Buzz(0.3f);
                         break;
                     }
+                    StopDrawBox();
                     if (a) _objEdit?.Off();
                     else if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); }
                     XrPointer.Buzz(0.2f);
@@ -1069,9 +1090,10 @@ namespace RoomToRevit
                 return;
             }
 
-            bool shape = _objEdit != null && _objEdit.On;
-            _selectBtn?.SetOn(!shape);
-            _shapeBtn?.SetOn(shape);
+            bool shape = _objEdit != null && _objEdit.On, box = DrawingBox;
+            _selectBtn?.SetOn(!shape && !box);
+            _shapeBtn?.SetOn(shape && !box);
+            _boxBtn?.SetOn(box);
             if (_objUndoBtn != null) _objUndoBtn.gameObject.SetActive(shape && _objEdit.CanUndo);
             if (_editor == null) return;
             bool sel = _editor.Selected != null;
@@ -1085,7 +1107,8 @@ namespace RoomToRevit
             _copyBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
             _deleteBtn.gameObject.SetActive(sel);
             if (_editInfo != null)
-                _editInfo.text = shape && !sel ? "Edit shape (B): point at a corner, edge or face, hold the trigger and drag. Y = undo."
+                _editInfo.text = box ? _measure.BoxHelp()
+                    : shape && !sel ? "Edit shape (B): point at a corner, edge or face, hold the trigger and drag. Y = undo."
                     : sel ? _editor.Describe() + "\nHold grip: move (twist wrist to turn).  Stick: resize.  Trigger on empty space: done."
                     : waiting > 0 ? $"{waiting} guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
                     : "Select (A): point at a wall, door, window or furniture and pull the trigger; grip moves it.";
@@ -1298,7 +1321,12 @@ namespace RoomToRevit
                 hitBtn.Click();
             }
 
-            if (modelMode && _objEdit != null && _objEdit.On && !(_builder != null && _builder.Active) && !(XrPointer.GripDown || _editor.IsGrabbing))
+            if (modelMode && DrawingBox)
+            {
+                float? bx = _measure.HandleBoxPointer(ray, overUi);
+                if (bx.HasValue) dist = bx.Value;
+            }
+            else if (modelMode && _objEdit != null && _objEdit.On && !(_builder != null && _builder.Active) && !(XrPointer.GripDown || _editor.IsGrabbing))
             {
                 float? oe = _objEdit.HandlePointer(ray, overUi);
                 if (oe.HasValue) dist = oe.Value;

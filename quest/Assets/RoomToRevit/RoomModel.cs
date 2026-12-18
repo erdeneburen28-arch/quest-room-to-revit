@@ -246,6 +246,59 @@ namespace RoomToRevit
             return f.id;
         }
 
+        /// <summary>
+        /// A box object you drew yourself (3D modeling > Draw box): base corners + height, as in Measure > Volume.
+        /// It becomes the smallest upright box around the shape, kind "other" (Change type picks another), and is kept.
+        /// </summary>
+        public string AddDrawnBox(List<Vector3> basePts, Vector3 up, float height)
+        {
+            EnsureData();
+            if (basePts == null || basePts.Count < 3 || Mathf.Abs(height) < 0.01f) return null;
+            var all = new List<Vector3>(basePts);
+            foreach (var b in basePts) all.Add(b + up * height);
+            float bottom = float.MaxValue, top = float.MinValue;
+            foreach (var v in all) { bottom = Mathf.Min(bottom, v.y); top = Mathf.Max(top, v.y); }
+
+            // Try each side of the base as the box direction; keep the one with the smallest footprint.
+            float bestArea = float.MaxValue, bestAngle = 0;
+            Vector2 bestMin = Vector2.zero, bestMax = Vector2.zero;
+            for (int i = 0; i < basePts.Count; i++)
+            {
+                Vector3 e = basePts[(i + 1) % basePts.Count] - basePts[i];
+                var d = new Vector2(e.x, e.z);
+                if (d.sqrMagnitude < 1e-6f) continue;
+                d.Normalize();
+                var n = new Vector2(-d.y, d.x);
+                Vector2 mn = new Vector2(float.MaxValue, float.MaxValue), mx = -mn;
+                foreach (var v in all)
+                {
+                    var q = new Vector2(v.x * d.x + v.z * d.y, v.x * n.x + v.z * n.y);
+                    mn = Vector2.Min(mn, q); mx = Vector2.Max(mx, q);
+                }
+                float area = (mx.x - mn.x) * (mx.y - mn.y);
+                if (area < bestArea) { bestArea = area; bestAngle = Mathf.Atan2(d.y, d.x); bestMin = mn; bestMax = mx; }
+            }
+            if (bestArea == float.MaxValue) return null;
+            Vector2 dir = new Vector2(Mathf.Cos(bestAngle), Mathf.Sin(bestAngle)), nrm = new Vector2(-dir.y, dir.x);
+            Vector2 c = (bestMin + bestMax) / 2;
+            Vector2 centre = dir * c.x + nrm * c.y; // Unity x, z
+            int k = 1; while (Furniture("M" + k) != null) k++;
+            var f = new FurnitureData
+            {
+                id = "M" + k,
+                kind = "other",
+                center = new Pt3(centre.x, centre.y, bottom - FloorY),
+                width = bestMax.x - bestMin.x,
+                depth = bestMax.y - bestMin.y,
+                height = top - bottom,
+                angle = bestAngle * Mathf.Rad2Deg, // Unity x/z = Revit x/y, so the angle is the same
+                suggested = false,
+            };
+            Data.furniture = new List<FurnitureData>(Data.furniture ?? new FurnitureData[0]) { f }.ToArray();
+            MarkEdited(true);
+            return f.id;
+        }
+
         /// <summary>Copies a piece of furniture (or a door/window) a little to the side. Returns the new id.</summary>
         public string Duplicate(string id)
         {
