@@ -21,7 +21,7 @@ namespace RoomToRevit
         const int Rate = 16000;
         const int WhisperSamples = 30 * Rate;   // Whisper always looks at 30 s (padded with silence)
         const int MaxTokens = 40;               // a file name is short
-        const int EndOfText = 50257, StartOfTranscript = 50258, English = 50259, Transcribe = 50359, NoTimestamps = 50363;
+        const int EndOfText = 50257, StartOfTranscript = 50258, English = 50259, TranscribeTask = 50359, NoTimestamps = 50363;
 
         public State Now { get; private set; } = State.Idle;
         /// <summary>Short line for the keyboard: "Listening...", "Typing...", or why it can't.</summary>
@@ -179,7 +179,7 @@ namespace RoomToRevit
             _encoder.Schedule(mel);
             var encoded = _encoder.PeekOutput() as Tensor<float>;
 
-            var ids = new List<int> { StartOfTranscript, English, Transcribe, NoTimestamps };
+            var ids = new List<int> { StartOfTranscript, English, TranscribeTask, NoTimestamps };
             var sb = new StringBuilder();
             for (int step = 0; step < MaxTokens; step++)
             {
