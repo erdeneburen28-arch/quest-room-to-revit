@@ -128,14 +128,12 @@ namespace RoomToRevit
                 pts[i] = new XYZ(x * FeetPerMetre, y * FeetPerMetre, z * FeetPerMetre + z0);
             }
 
+            // One face set per colour: a Revit mesh carries ONE material, so mixing colours in one set
+            // left the whole scan mesh in the default grey.
             var materials = new Dictionary<int, ElementId>();
-            var builder = new TessellatedShapeBuilder
-            {
-                Target = TessellatedShapeBuilderTarget.Mesh,
-                Fallback = TessellatedShapeBuilderFallback.Salvage,
-            };
-            builder.OpenConnectedFaceSet(false);
-            int added = 0;
+            var existing = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>()
+                .GroupBy(x => x.Name).ToDictionary(gr => gr.Key, gr => gr.First().Id);
+            var byColour = new Dictionary<ElementId, List<(XYZ, XYZ, XYZ)>>();
             double minLen2 = Math.Pow(doc.Application.ShortCurveTolerance, 2);
             for (int t = 0; t < m.TriangleCount; t++)
             {
@@ -146,10 +144,28 @@ namespace RoomToRevit
                 int r = (m.C[3 * a] + m.C[3 * b] + m.C[3 * c]) / 3;
                 int g = (m.C[3 * a + 1] + m.C[3 * b + 1] + m.C[3 * c + 1]) / 3;
                 int bl = (m.C[3 * a + 2] + m.C[3 * b + 2] + m.C[3 * c + 2]) / 3;
-                builder.AddFace(new TessellatedFace(new List<XYZ> { pa, pb, pc }, ColorMaterial(doc, materials, r, g, bl)));
-                added++;
+                var mat = ColorMaterial(doc, materials, existing, r, g, bl);
+                if (!byColour.TryGetValue(mat, out var list)) byColour[mat] = list = new List<(XYZ, XYZ, XYZ)>();
+                list.Add((pa, pb, pc));
             }
-            builder.CloseConnectedFaceSet();
+
+            var builder = new TessellatedShapeBuilder
+            {
+                Target = TessellatedShapeBuilderTarget.Mesh,
+                Fallback = TessellatedShapeBuilderFallback.Salvage,
+                GraphicsStyleId = ElementId.InvalidElementId,
+            };
+            int added = 0;
+            foreach (var kv in byColour)
+            {
+                builder.OpenConnectedFaceSet(false);
+                foreach (var (pa, pb, pc) in kv.Value)
+                {
+                    builder.AddFace(new TessellatedFace(new List<XYZ> { pa, pb, pc }, kv.Key));
+                    added++;
+                }
+                builder.CloseConnectedFaceSet();
+            }
             builder.Build();
             var result = builder.GetBuildResult();
 
@@ -161,24 +177,25 @@ namespace RoomToRevit
             return added;
         }
 
-        /// <summary>Colours are rounded to 8 levels per channel, giving at most 512 scan materials.</summary>
-        private static ElementId ColorMaterial(Document doc, Dictionary<int, ElementId> cache, int r, int g, int b)
+        /// <summary>Colours are rounded to 16 levels per channel (only the colours the scan uses become materials).</summary>
+        private static ElementId ColorMaterial(Document doc, Dictionary<int, ElementId> cache, Dictionary<string, ElementId> byName, int r, int g, int b)
         {
-            int q(int v) => Math.Min(7, v / 32);
-            int key = (q(r) << 6) | (q(g) << 3) | q(b);
+            int q(int v) => Math.Min(15, Math.Max(0, v) / 16);
+            int key = (q(r) << 8) | (q(g) << 4) | q(b);
             if (cache.TryGetValue(key, out var id)) return id;
 
-            byte R = (byte)(q(r) * 32 + 16), G = (byte)(q(g) * 32 + 16), B = (byte)(q(b) * 32 + 16);
+            byte R = (byte)(q(r) * 16 + 8), G = (byte)(q(g) * 16 + 8), B = (byte)(q(b) * 16 + 8);
             string name = $"Room2Revit scan colour {R:X2}{G:X2}{B:X2}";
-            var existing = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>()
-                .FirstOrDefault(x => x.Name == name);
-            if (existing == null)
+            if (!byName.TryGetValue(name, out id))
             {
-                existing = doc.GetElement(Material.Create(doc, name)) as Material;
-                existing.Color = new Color(R, G, B);
+                var mat = doc.GetElement(Material.Create(doc, name)) as Material;
+                mat.Color = new Color(R, G, B);
+                mat.UseRenderAppearanceForShading = false;
+                id = mat.Id;
+                byName[name] = id;
             }
-            cache[key] = existing.Id;
-            return existing.Id;
+            cache[key] = id;
+            return id;
         }
 
         // ---------- Cleanup ----------
