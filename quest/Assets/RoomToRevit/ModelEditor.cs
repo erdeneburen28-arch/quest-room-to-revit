@@ -28,6 +28,7 @@ namespace RoomToRevit
         static readonly Color WindowColor = new Color(0.3f, 0.95f, 0.95f, 0.5f);
         static readonly Color FurnitureColor = new Color(0.75f, 0.5f, 1f, 0.45f);
         static readonly Color SuggestedColor = new Color(0.85f, 0.85f, 0.85f, 0.25f); // AI find, not kept yet
+        static readonly Color AiGuessColor = new Color(0.25f, 0.85f, 1f, 0.45f);    // AI guess, on the AI scan sub-tab
         static readonly Color SelectedColor = new Color(1f, 0.85f, 0.2f, 0.65f);
         const float WallThickness = 0.10f;
         const float ResizeSpeed = 0.4f; // metres per second at full stick
@@ -44,6 +45,10 @@ namespace RoomToRevit
         private string _snapshot; // JSON of the element when the grab started
 
         public string Selected => _selected;
+        /// <summary>The element under the laser (null when none).</summary>
+        public string Hover => _hover;
+        /// <summary>Redraw the colours (e.g. after switching to the AI scan sub-tab).</summary>
+        public void Repaint() => RefreshColours();
         public bool IsGrabbing => _grabbing;
         public bool Visible => _visible;
 
@@ -162,7 +167,7 @@ namespace RoomToRevit
 
         private Color BaseColour(string id)
         {
-            if (_model.IsSuggested(id)) return SuggestedColor;
+            if (_model.IsSuggested(id)) return HudMenu.AiTab && _model.Furniture(id) != null ? AiGuessColor : SuggestedColor;
             if (_model.Wall(id) != null) return WallColor;
             var o = _model.Opening(id);
             if (o != null) return o.kind == "door" ? DoorColor : WindowColor;

@@ -76,7 +76,12 @@ namespace RoomToRevit
         private ObjectDetector _ai;
         private HudButton _wallsAutoBtn, _tapBtn, _aiBtn, _selectBtn, _shapeBtn, _objUndoBtn;
         private HudButton _keepBtn, _typeBtn, _copyBtn, _deleteBtn;
-        private GameObject _toolsGroup, _buildGroup;
+        private GameObject _toolsGroup, _buildGroup, _aiGroup;
+        private HudButton _editTab, _aiTab, _aiScanBtn, _aiKeepAllBtn;
+        private readonly TextMesh[] _aiRows = new TextMesh[4];
+        private TextMesh _aiInfo;
+        /// <summary>3D modeling is on its AI scan sub-tab: A keeps / B deletes the guess under the laser.</summary>
+        public static bool AiTab { get; private set; }
         private TextMesh _editInfo, _buildInfo;
         private HudButton _nextBtn, _doorBtn, _windowBtn;
         // Measure
@@ -235,13 +240,20 @@ namespace RoomToRevit
             Section(g, "BUILD", Row1 + 0.035f);
             _wallsAutoBtn = Button(g, "Walls from point cloud", Col(0, 4), Row1, ColW(4), RowH, () => { _builder?.Cancel(); _builder?.RunAuto(); });
             _tapBtn = Button(g, "Tap walls", Col(1, 4), Row1, ColW(4), RowH, () => { _objEdit?.Off(); _builder?.StartTap(); });
-            _aiBtn = Button(g, "AI furniture scan", Col(2, 4), Row1, ColW(4), RowH, () => _ai?.Toggle());
+            _aiBtn = Button(g, "AI furniture scan", Col(2, 4), Row1, ColW(4), RowH, () => SetAiTab(true));
             Button(g, "Start over (empty room)", Col(3, 4), Row1, ColW(4), RowH,
                 () => Confirm("Start over?\nAll walls, doors, windows and furniture are removed. The dots stay.", "Start over", () =>
                 {
                     _builder?.Cancel(); _ai?.Forget();
                     FindFirstObjectByType<RoomModel>()?.Clear();
                 }), color: DangerColor);
+
+            // Sub-tabs on the BUILD line: Edit (Select / Edit shape) | AI scan
+            float tabY = Row1 + 0.035f, tabW = 0.085f;
+            _editTab = Button(g, "Edit", PanelW / 2 - 0.025f - tabW * 1.5f - 0.004f, tabY, tabW, 0.024f, () => SetAiTab(false), withText: true);
+            _aiTab = Button(g, "AI scan", PanelW / 2 - 0.025f - tabW / 2, tabY, tabW, 0.024f, () => SetAiTab(true), withText: true);
+
+            BuildAiScan(g);
 
             _toolsGroup = new GameObject("Tools"); _toolsGroup.transform.SetParent(g, false);
             var t = _toolsGroup.transform;
@@ -278,6 +290,46 @@ namespace RoomToRevit
             Button(b, "Stop", Col(4, 5), Row2, bw, RowH, () => { if (_builder != null && _builder.Current == RoomBuilderTool.Step.Openings) _builder.Done(); else _builder?.Cancel(); });
             _buildInfo = Text(b, "", new Vector3(-PanelW / 2 + 0.025f, Row2 - 0.035f, -0.001f), 0.0010f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
             _buildGroup.SetActive(false);
+        }
+
+        /// <summary>The AI scan sub-tab: takes the place of TOOLS and SELECTED.</summary>
+        private void BuildAiScan(Transform g)
+        {
+            _aiGroup = new GameObject("AI scan"); _aiGroup.transform.SetParent(g, false);
+            var a = _aiGroup.transform;
+            Section(a, "AI SCAN", Row2 + 0.035f);
+            _aiScanBtn = Button(a, "Scanning", Col(0, 3), Row2, ColW(3), RowH, () =>
+            {
+                if (_ai == null) return;
+                if (_ai.Enabled) _ai.StopScan(); else _ai.StartScan(float.PositiveInfinity);
+            }, withText: true);
+            _aiKeepAllBtn = Button(a, "Keep all guesses", Col(1, 3), Row2, ColW(3), RowH, () => _ai?.KeepAll(), withText: true);
+            Button(a, "Delete all guesses", Col(2, 3), Row2, ColW(3), RowH,
+                () => Confirm("Delete all AI guesses?\nKept furniture stays.", "Delete all", () => _ai?.DeleteAllGuesses()),
+                withText: true, color: DangerColor);
+            float y = Row3 + 0.035f;
+            Section(a, "FOUND", y);
+            for (int i = 0; i < _aiRows.Length; i++)
+                _aiRows[i] = Text(a, "", new Vector3(-PanelW / 2 + 0.03f, y - 0.022f - i * 0.022f, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            _aiInfo = Text(a, "", new Vector3(-PanelW / 2 + 0.025f, y - 0.022f - _aiRows.Length * 0.022f, -0.001f), 0.0009f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+            _aiGroup.SetActive(false);
+        }
+
+        /// <summary>Switch 3D modeling between its Edit and AI scan sub-tabs.</summary>
+        private void SetAiTab(bool on)
+        {
+            if (on && RoomModel.Mode != ScanMode.Model) SetMode(ScanMode.Model);
+            if (AiTab == on) return;
+            AiTab = on;
+            if (on)
+            {
+                _objEdit?.Off();
+                _editor?.Deselect();
+                _ai?.StartScan(float.PositiveInfinity);
+            }
+            else _ai?.StopScan();
+            _ai?.SetLabelsVisible(on);
+            _editor?.Repaint();
         }
 
         private void BuildMeasure()
@@ -563,7 +615,7 @@ namespace RoomToRevit
             _meshTab.SetOn(mesh);
             _measureTab.SetOn(meas);
             if (!meas) _measure?.Leave();
-            if (!model) { _editor?.Deselect(); }
+            if (!model) { _editor?.Deselect(); SetAiTab(false); }
             if (!cloud) _scan?.Pause();
             if (model && _layers != null && !_layers.IsOn(LayerView.Layer.Model)) _layers.SetModel(true);
             if (cloud && _layers != null && !_layers.IsOn(LayerView.Layer.PointCloud)) _layers.SetPointCloud(true);
@@ -582,6 +634,15 @@ namespace RoomToRevit
                     break;
                 case ScanMode.Model:
                     if (_builder != null && _builder.Active) break;
+                    if (AiTab)
+                    {
+                        // A keeps / B deletes the AI guess (or furniture) under the laser.
+                        string id = _editor != null ? _editor.Hover ?? _editor.Selected : null;
+                        if (id == null || _model2?.Furniture(id) == null) break;
+                        if (a) _ai?.Keep(id); else { if (_editor.Selected == id) _editor.Deselect(); _model2.Delete(id); }
+                        XrPointer.Buzz(0.3f);
+                        break;
+                    }
                     if (a) _objEdit?.Off();
                     else if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); }
                     XrPointer.Buzz(0.2f);
@@ -798,12 +859,17 @@ namespace RoomToRevit
         private void RefreshModel()
         {
             bool building = _builder != null && _builder.Active;
+            bool tools = !building && !AiTab, ai = !building && AiTab;
             if (_buildGroup.activeSelf != building) _buildGroup.SetActive(building);
-            if (_toolsGroup.activeSelf == building) _toolsGroup.SetActive(!building);
+            if (_toolsGroup.activeSelf != tools) _toolsGroup.SetActive(tools);
+            if (_aiGroup.activeSelf != ai) _aiGroup.SetActive(ai);
             if (building) _objEdit?.Off();
             _tapBtn?.SetOn(building);
             _wallsAutoBtn?.SetOn(_builder != null && _builder.Busy);
             _aiBtn?.SetOn(_ai != null && _ai.Enabled);
+            _editTab?.SetOn(!AiTab);
+            _aiTab?.SetOn(AiTab);
+            if (ai) { RefreshAi(); return; }
             if (building)
             {
                 bool openings = _builder.Current == RoomBuilderTool.Step.Openings;
@@ -837,6 +903,20 @@ namespace RoomToRevit
                     : waiting > 0 ? $"{waiting} guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
                     : "Select (A): point at a wall, door, window or furniture and pull the trigger; grip moves it.";
             if (_editInfo != null) _editInfo.text = Wrap(_editInfo.text, 80);
+        }
+
+        private void RefreshAi()
+        {
+            if (_ai == null) return;
+            _aiScanBtn?.SetOn(_ai.Enabled);
+            _aiScanBtn?.SetLabel(_ai.Enabled ? "Scanning (press to pause)" : "Start scanning");
+            int guesses = _ai.GuessCount;
+            _aiKeepAllBtn?.SetLabel($"Keep all guesses ({guesses})");
+            var lines = _ai.FoundLines(_aiRows.Length);
+            for (int i = 0; i < _aiRows.Length; i++) _aiRows[i].text = i < lines.Count ? lines[i] : (i == 0 ? "Nothing yet: look slowly around the room." : "");
+            if (_aiInfo != null)
+                _aiInfo.text = Wrap("Point the laser at a glowing guess: A = Keep (goes to Revit), B = Delete. "
+                                    + "Trigger selects it as usual; grip moves it, stick resizes it. Blue labels (doors, sockets...) are not sent to Revit.", 85);
         }
 
         private void RefreshMeasure()

@@ -96,8 +96,13 @@ If step 4 fails, copy the red error text and send it.
      dots you already scanned (it never starts scanning) and shows them as grey guesses.
      **Tap walls**: tap the floor, the ceiling (or Next for 2.7 m), each wall in turn going round
      the room, then Next closes the room; then doors and windows corner to corner.
-     **AI furniture scan**: look slowly round the room for 20 seconds; furniture appears as grey
-     guesses. **Start over** empties the room (asks first).
+     **AI furniture scan** opens the **AI scan** sub-tab (top right: **Edit | AI scan**). It keeps
+     looking while the sub-tab is open (**Scanning** pauses / restarts it). Furniture it has seen a
+     few times appears as a glowing guess with its name and size, snapped to the scanned dots.
+     Point the laser at one: **A = Keep** (goes to Revit), **B = Delete**. **Keep all guesses** /
+     **Delete all guesses** do them all; FOUND lists what it found. Doors, windows, sockets,
+     switches, radiators etc. only get a blue label (not sent to Revit). The AI knows 103 types
+     (see training/README.md). **Start over** empties the room (asks first).
      TOOLS: **Select (A)**: trigger selects an element, hold **grip** to move it (twist to turn),
      stick resizes. **Edit shape (B)**: point at a corner, edge or face and drag with the
      trigger (push/pull, stretch, turn, with snapping). **Y** undoes the last shape change.

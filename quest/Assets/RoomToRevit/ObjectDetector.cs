@@ -9,10 +9,12 @@
 // the Revit model as furniture (unless the room setup already has something there).
 // You can then fix it like any other element (ModelEditor), or delete it.
 //
-// "AI scan" on the menu runs one scan: for 20 seconds (or until you press it again) look slowly
-// around the room. When it ends, everything it saw at least twice is placed in the model as a
-// grey guess of the right kind and size (Keep / Delete in the menu). Revit then uses a matching
-// family for each kept piece. "Fully automatic" room building runs it for the whole scan.
+// 3D modeling > AI scan sub-tab: it keeps looking while the sub-tab is open. Each thing it has seen
+// a few times is placed as a glowing guess with its name and size; point the laser at it and press
+// A to keep it (it goes to Revit) or B to delete it. Before a guess is placed or kept, its box is
+// snapped to the scanned dots around it (FitToPoints), so the sizes follow the real object.
+// Wall and ceiling items (doors, windows, sockets...) only get a blue label.
+// "Fully automatic" room building runs it for the whole scan.
 using System.Collections;
 using System.Collections.Generic;
 using Meta.XR;
@@ -94,6 +96,8 @@ namespace RoomToRevit
         private Vector2Int _inputSize;
         private string[] _classes;
         private bool _failed;
+        private bool _labelsOn, _startedDots;
+        private ScanCapture _scan;
 
         private IEnumerator Start()
         {
@@ -123,6 +127,8 @@ namespace RoomToRevit
                 if (!Enabled) continue;
                 if (Time.time >= _until) { StopScan(); continue; }
                 ShowLabels(true);
+                if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
+                if (_scan != null && !_scan.IsScanning) { _scan.StartScanningAnyMode(); _startedDots = true; } // dots for FitToPoints
                 yield return LookOnce();
             }
         }
@@ -148,13 +154,15 @@ namespace RoomToRevit
         {
             if (!Enabled) return;
             Enabled = false;
+            if (_startedDots) { _scan?.Pause(); _startedDots = false; }
             int added = 0;
             foreach (var f in _found)
                 if (f.ModelId == null && f.Seen >= 2 && AddToModel(f)) added++;
             foreach (var f in _found) UpdateLabel(f);
             int total = 0;
             foreach (var f in _found) if (f.ModelId != null && f.ModelId != "skip" && f.ModelId != LabelId) total++;
-            Status = $"AI scan done: {total} piece(s) of furniture placed as grey guesses. Keep or Delete them in EDIT.";
+            Status = $"AI scan paused: {total} piece(s) of furniture placed. Point at a guess: A = Keep, B = Delete.";
+            ShowLabels(_labelsOn);
             XrPointer.Buzz(0.3f);
         }
 
@@ -344,6 +352,7 @@ namespace RoomToRevit
                 // Unity yaw (x towards z) is the Revit angle (x towards y), since Revit y = Unity z.
                 angle = f.Yaw,
             };
+            FitToPoints(data);
             f.ModelId = _model.AddFound(data) ?? "skip"; // "skip": already in the model
             return f.ModelId != "skip";
         }
@@ -383,13 +392,160 @@ namespace RoomToRevit
             var cam = Camera.main;
             if (cam == null) return;
             foreach (var f in _found)
-                if (f.Label != null)
-                    f.Label.transform.rotation = Quaternion.LookRotation(f.Label.transform.position - cam.transform.position, Vector3.up);
+            {
+                if (f.Label == null) continue;
+                if (f.Label.gameObject.activeSelf) FollowModel(f);
+                f.Label.transform.rotation = Quaternion.LookRotation(f.Label.transform.position - cam.transform.position, Vector3.up);
+            }
+        }
+
+        /// <summary>Placed pieces: the label follows the model (moved, resized, kept or deleted).</summary>
+        private void FollowModel(Found f)
+        {
+            if (_model == null || f.ModelId == null || f.ModelId == "skip" || f.ModelId == LabelId) return;
+            var d = _model.Furniture(f.ModelId);
+            if (d == null) { f.Label.text = ""; return; } // deleted
+            string title = string.IsNullOrEmpty(d.kind) ? "Object" : char.ToUpper(d.kind[0]) + d.kind.Substring(1);
+            string size = $"{Mathf.RoundToInt(d.width * 100)} x {Mathf.RoundToInt(d.depth * 100)} x {Mathf.RoundToInt(d.height * 100)} cm";
+            f.Label.text = d.suggested ? $"{title}?  {size}" : $"{title}  (kept)  {size}";
+            f.Label.color = d.suggested ? new Color(1f, 0.9f, 0.4f) : new Color(0.45f, 0.9f, 0.6f);
+            f.Label.transform.position = _model.ToUnity(d.center) + Vector3.up * (d.height + 0.08f);
         }
 
         private void ShowLabels(bool on)
         {
             foreach (var f in _found) if (f.Label != null) f.Label.gameObject.SetActive(on);
+        }
+
+        /// <summary>Labels stay up while the AI scan sub-tab is open, even when scanning is paused.</summary>
+        public void SetLabelsVisible(bool on)
+        {
+            _labelsOn = on;
+            ShowLabels(on || Enabled);
+        }
+
+        // ---------- Keep / delete (AI scan sub-tab) ----------
+
+        private static bool IsAiGuess(FurnitureData f) => f != null && f.suggested && (f.id ?? "").StartsWith("A");
+
+        public int GuessCount
+        {
+            get
+            {
+                int n = 0;
+                if (_model?.Data?.furniture != null) foreach (var f in _model.Data.furniture) if (IsAiGuess(f)) n++;
+                return n;
+            }
+        }
+
+        /// <summary>Keep one piece: snap it to the latest dots, then it goes to Revit.</summary>
+        public void Keep(string id)
+        {
+            var f = _model?.Furniture(id);
+            if (f == null) return;
+            if (f.suggested) FitToPoints(f);
+            _model.Keep(id);
+        }
+
+        /// <summary>Keep every AI guess (walls and openings from the room builder are left alone).</summary>
+        public void KeepAll()
+        {
+            if (_model?.Data?.furniture == null) return;
+            foreach (var f in _model.Data.furniture)
+                if (IsAiGuess(f)) { FitToPoints(f); f.suggested = false; }
+            _model.MarkEdited(true);
+        }
+
+        public void DeleteAllGuesses()
+        {
+            if (_model?.Data?.furniture == null) return;
+            var ids = new List<string>();
+            foreach (var f in _model.Data.furniture) if (IsAiGuess(f)) ids.Add(f.id);
+            foreach (var id in ids) _model.Delete(id);
+        }
+
+        /// <summary>Short lines for the menu's FOUND list: placed pieces first, then label-only items.</summary>
+        public List<string> FoundLines(int max)
+        {
+            var lines = new List<string>();
+            if (_model?.Data?.furniture != null)
+                foreach (var d in _model.Data.furniture)
+                {
+                    if (!(d.id ?? "").StartsWith("A")) continue;
+                    if (lines.Count >= max - 1) break;
+                    string title = string.IsNullOrEmpty(d.kind) ? "Object" : char.ToUpper(d.kind[0]) + d.kind.Substring(1);
+                    lines.Add($"{title,-12} {Mathf.RoundToInt(d.width * 100)} x {Mathf.RoundToInt(d.depth * 100)} x {Mathf.RoundToInt(d.height * 100)} cm"
+                              + (d.suggested ? "   guess: A keep / B delete" : "   kept"));
+                }
+            var marks = new Dictionary<string, int>();
+            foreach (var f in _found) if (f.ModelId == LabelId) marks[f.Kind] = marks.TryGetValue(f.Kind, out int n) ? n + 1 : 1;
+            if (marks.Count > 0)
+            {
+                var parts = new List<string>();
+                foreach (var kv in marks) parts.Add(kv.Value > 1 ? $"{kv.Key} x{kv.Value}" : kv.Key);
+                lines.Add("Labels only: " + string.Join(", ", parts));
+            }
+            return lines;
+        }
+
+        // ---------- Snapping to the scanned dots ----------
+
+        /// <summary>
+        /// Tightens a piece's box to the scanned dots inside it (a little margin around the guess),
+        /// leaving out the floor and dots on the walls. Needs at least 30 dots, else it is left as is.
+        /// Sizes may change by at most half either way, so a few stray dots can't blow it up.
+        /// </summary>
+        public void FitToPoints(FurnitureData f)
+        {
+            if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
+            if (_scan == null || _scan.CellCount == 0 || _model == null || f == null) return;
+            const float margin = 0.15f;
+            float a = f.angle * Mathf.Deg2Rad;
+            Vector3 right = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+            Vector3 fwd = Vector3.Cross(right, Vector3.up);
+            Vector3 c = _model.ToUnity(f.center); // on the floor
+            float floorY = _model.FloorY;
+            var near = new List<Vector3>();
+            float radius = 0.5f * Mathf.Sqrt(f.width * f.width + f.depth * f.depth + f.height * f.height) + margin;
+            _scan.PointsNear(c + Vector3.up * (f.height / 2), radius, near, 20000);
+
+            var walls = _model.Data?.walls;
+            var us = new List<float>(); var vs = new List<float>(); var ys = new List<float>();
+            foreach (var p in near)
+            {
+                float y = p.y - floorY;
+                if (y < 0.03f || y > f.height + 0.3f) continue;
+                Vector3 q = p - c;
+                float u = Vector3.Dot(q, right), v = Vector3.Dot(q, fwd);
+                if (Mathf.Abs(u) > f.width / 2 + margin || Mathf.Abs(v) > f.depth / 2 + margin) continue;
+                if (walls != null && NearWall(walls, p, 0.06f)) continue;
+                us.Add(u); vs.Add(v); ys.Add(y);
+            }
+            if (us.Count < 30) return;
+            us.Sort(); vs.Sort(); ys.Sort();
+            float P(List<float> l, float t) => l[Mathf.Clamp(Mathf.RoundToInt(t * (l.Count - 1)), 0, l.Count - 1)];
+            float u0 = P(us, 0.03f), u1 = P(us, 0.97f), v0 = P(vs, 0.03f), v1 = P(vs, 0.97f), top = P(ys, 0.97f);
+            float w = Mathf.Clamp(u1 - u0, f.width * 0.5f, f.width * 1.5f);
+            float d = Mathf.Clamp(v1 - v0, f.depth * 0.5f, f.depth * 1.5f);
+            float h = Mathf.Clamp(top, f.height * 0.5f, f.height * 1.5f);
+            Vector3 nc = c + right * ((u0 + u1) / 2) + fwd * ((v0 + v1) / 2);
+            nc.y = floorY;
+            f.center = RoomModel.ToRevit(nc, floorY);
+            f.width = Mathf.Max(0.1f, w);
+            f.depth = Mathf.Max(0.1f, d);
+            f.height = Mathf.Max(0.05f, h);
+        }
+
+        private static bool NearWall(WallData[] walls, Vector3 p, float dist)
+        {
+            var q = new Vector2(p.x, p.z);
+            foreach (var w in walls)
+            {
+                var a = new Vector2(w.start.x, w.start.y); var b = new Vector2(w.end.x, w.end.y);
+                var ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(q - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
+                if ((a + ab * t - q).magnitude < dist) return true;
+            }
+            return false;
         }
 
         private void UpdateStatus()

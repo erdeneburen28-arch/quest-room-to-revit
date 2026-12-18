@@ -59,6 +59,11 @@ namespace RoomToRevit
             ["Walls from point cloud"] = '\ue663',  // auto_fix_high
             ["Tap walls"] = '\ue913',               // touch_app
             ["AI furniture scan"] = '\uf06c',       // smart_toy
+            ["Edit"] = Edit,
+            ["AI scan"] = '\uf06c',                 // smart_toy
+            ["Scanning"] = '\uf04e',                // radar
+            ["Keep all guesses"] = KeepAll,
+            ["Delete all guesses"] = '\ue16c',      // delete_sweep
             ["Start over (empty room)"] = '\uf053', // restart_alt
             ["Select"] = Select,
             ["Edit shape"] = EditShape,

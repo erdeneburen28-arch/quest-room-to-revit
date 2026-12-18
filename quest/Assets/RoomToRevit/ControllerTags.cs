@@ -1,7 +1,7 @@
 // Small tags floating just above the controller buttons, so you can see what A, B and X do in
 // the current mode (an icon and a word, no connector lines). The active one is coloured.
 //   Point cloud: A = Spray (blue when on), B = Delete (red when on)
-//   3D modeling: A = Select, B = Edit shape
+//   3D modeling: A = Select, B = Edit shape   (AI scan sub-tab: A = Keep, B = Delete)
 //   Measure:     A = Measure, B = Edit; X (left controller) = Screenshot
 // Shown only while you hold controllers (not with bare hands).
 // The button spots are in each controller's own axes (metres); tune them here if a tag sits off.
@@ -34,6 +34,8 @@ namespace RoomToRevit
         private ScannerGun _gun;
         private ObjectEditTool _objEdit;
         private MeasureTool _measure;
+        private ModelEditor _editor;
+        private RoomModel _model;
 
         private void Start()
         {
@@ -79,6 +81,17 @@ namespace RoomToRevit
                     if (gunOn && _gun.Erasing) bOn = Red;
                     break;
                 case ScanMode.Model:
+                    if (HudMenu.AiTab)
+                    {
+                        // A keeps / B deletes the guess under the laser; both light up while you point at one.
+                        aText = "Keep"; aIcon = Icon.Keep; bText = "Delete"; bIcon = Icon.Erase;
+                        if (_editor == null) _editor = FindFirstObjectByType<ModelEditor>();
+                        if (_model == null) _model = FindFirstObjectByType<RoomModel>();
+                        var model = _model;
+                        string h = _editor != null ? _editor.Hover : null;
+                        if (h != null && model != null && model.Furniture(h) != null) { aOn = Blue; bOn = Red; }
+                        break;
+                    }
                     bool shape = _objEdit != null && _objEdit.On;
                     aText = "Select"; aIcon = Icon.Select; bText = "Edit shape"; bIcon = Icon.EditShape;
                     if (shape) bOn = Blue; else aOn = Blue;
