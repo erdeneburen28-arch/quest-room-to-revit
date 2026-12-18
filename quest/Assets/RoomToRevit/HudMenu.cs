@@ -436,11 +436,14 @@ namespace RoomToRevit
             float ky = top - 0.135f - 3 * 0.04f;
             Button(k2, "<-", (Col(8, 10) + Col(9, 10)) / 2, ky, ColW(10) * 2 + 0.01f, 0.034f, () => { if (_typed.Length > 0) _typed = _typed.Substring(0, _typed.Length - 1); });
             ky -= 0.045f;
-            Button(k2, "Cancel", Col(0, 5), ky, ColW(5), 0.036f, () => { _voice?.Cancel(); ShowFilesPage(_filesMain); });
-            _voiceBtn = Button(k2, "Voice typing", Col(1, 5), ky, ColW(5), 0.036f, VoiceKey, withText: true);
-            Button(k2, "space", Col(2, 5), ky, ColW(5), 0.036f, () => Type(' '));
-            Button(k2, "Clear", Col(3, 5), ky, ColW(5), 0.036f, () => _typed = "");
-            Button(k2, "OK", Col(4, 5), ky, ColW(5), 0.036f, () =>
+            // The voice key only shows when the offline voice model is in the app.
+            bool voice = Resources.Load<TextAsset>("Whisper/vocab") != null;
+            int kn = voice ? 5 : 4, ki = 0;
+            Button(k2, "Cancel", Col(ki++, kn), ky, ColW(kn), 0.036f, () => { _voice?.Cancel(); ShowFilesPage(_filesMain); });
+            if (voice) _voiceBtn = Button(k2, "Voice typing", Col(ki++, kn), ky, ColW(kn), 0.036f, VoiceKey, withText: true);
+            Button(k2, "space", Col(ki++, kn), ky, ColW(kn), 0.036f, () => Type(' '));
+            Button(k2, "Clear", Col(ki++, kn), ky, ColW(kn), 0.036f, () => _typed = "");
+            Button(k2, "OK", Col(ki++, kn), ky, ColW(kn), 0.036f, () =>
             {
                 _voice?.Cancel();
                 var done = _keysDone; _keysDone = null;
@@ -500,7 +503,7 @@ namespace RoomToRevit
 
         private void UpdateVoiceKey()
         {
-            if (_voiceBtn == null) return;
+            if (_voiceBtn == null) { _keysTitle.text = _keysTitleBase; return; }
             var st = _voice != null ? _voice.Now : VoiceTyper.State.Idle;
             _voiceBtn.SetOn(st == VoiceTyper.State.Listening);
             _voiceBtn.SetLabel(st == VoiceTyper.State.Listening ? $"Stop ({VoiceTyper.MaxSeconds - _voice.ListenedSeconds:0})"
