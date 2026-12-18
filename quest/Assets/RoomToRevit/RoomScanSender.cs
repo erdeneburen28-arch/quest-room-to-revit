@@ -111,7 +111,9 @@ namespace RoomToRevit
             summary = "";
             var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
             var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
-            RoomData data = model == null ? null : keepGuesses ? model.CopyAll() : model.CopyForSending();
+            // Link / Export: everything not deleted counts as approved, grey guesses included (they become kept).
+            if (!keepGuesses && model != null && model.SuggestionCount > 0) model.KeepAll();
+            RoomData data = model == null ? null : model.CopyAll();
             float floorY = model != null && model.Data != null ? model.FloorY : 0f;
             data ??= new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
             bool hasWalls = data.walls != null && data.walls.Length > 0;
@@ -142,8 +144,7 @@ namespace RoomToRevit
             points.Position = 0; points.CopyTo(ms);
             photos.Position = 0; photos.CopyTo(ms);
             summary = $"{data.walls.Length} walls, {data.openings.Length} doors/windows, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {data.keyframes} photos"
-                      + (guesses > 0 ? $" ({guesses} grey guesses saved as guesses)" : "")
-                      + (!keepGuesses && model != null && model.SuggestionCount > 0 ? $" - {model.SuggestionCount} grey guesses NOT sent: Keep them first" : "");
+                      + (guesses > 0 ? $" ({guesses} grey guesses saved as guesses)" : "");
             return ms.ToArray();
         }
 
@@ -225,9 +226,9 @@ namespace RoomToRevit
             }
             else
             {
-                try { payload = WithoutGuesses(File.ReadAllBytes(file)); }
+                try { payload = AllApproved(File.ReadAllBytes(file)); }
                 catch (Exception e) { _statusText = "Couldn't read the file: " + e.Message; return; }
-                if (payload == null) { _statusText = "That file only has grey guesses: open it (Open files), Keep what you want, then link."; return; }
+                if (payload == null) { _statusText = "That file is empty: no walls or dots in it."; return; }
                 what = "\"" + Path.GetFileNameWithoutExtension(file) + "\"";
             }
             string pc = TargetPc();
@@ -260,13 +261,16 @@ namespace RoomToRevit
         }
 
         /// <summary>A saved file as Revit should get it: grey guesses left out. Null if nothing is left.</summary>
-        private static byte[] WithoutGuesses(byte[] bytes)
+        /// <summary>A saved file for Revit: its grey guesses count as approved (only deleted things are gone).</summary>
+        private static byte[] AllApproved(byte[] bytes)
         {
             int nl = Array.IndexOf(bytes, (byte)'\n');
             if (nl < 0) nl = bytes.Length;
             var data = JsonUtility.FromJson<RoomData>(Encoding.UTF8.GetString(bytes, 0, nl));
             if (data == null) return bytes;
-            data = RoomModel.KeptOnly(data);
+            foreach (var w in data.walls ?? new WallData[0]) w.suggested = false;
+            foreach (var o in data.openings ?? new OpeningData[0]) o.suggested = false;
+            foreach (var f in data.furniture ?? new FurnitureData[0]) f.suggested = false;
             bool hasWalls = data.walls != null && data.walls.Length > 0;
             if (!hasWalls && data.scanPoints == 0) return null;
             data.mode = hasWalls ? "model" : "pointcloud";

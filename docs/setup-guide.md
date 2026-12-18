@@ -103,7 +103,7 @@ If step 4 fails, copy the red error text and send it.
      **AI furniture scan** opens the **AI scan** sub-tab (top right: **Edit | AI scan**). It keeps
      looking while the sub-tab is open (**Scanning** pauses / restarts it). Furniture it has seen a
      few times appears as a glowing guess with its name and size, snapped to the scanned dots.
-     Point the laser at one: **A = Keep** (goes to Revit), **B = Delete**. **Keep all guesses** /
+     Point the laser at anything (guess, wall, door, window, furniture): **A = Keep**, **B = Delete**. Link to Revit and Export send every guess you haven't deleted (they count as kept). **Keep all guesses** /
      **Delete all guesses** do them all; FOUND lists what it found. Doors, windows, sockets,
      switches, radiators etc. only get a blue label (not sent to Revit). The AI knows 103 types
      (see training/README.md). **Start over** empties the room (asks first).
