@@ -128,9 +128,20 @@ namespace RoomToRevit
                 if (Time.time >= _until) { StopScan(); continue; }
                 ShowLabels(true);
                 if (_scan == null) _scan = FindFirstObjectByType<ScanCapture>();
-                if (_scan != null && !_scan.IsScanning) { _scan.StartScanningAnyMode(); _startedDots = true; } // dots for FitToPoints
+                // The AI uses the dots you already scanned. Only with "AI scan + add dots" does it capture new ones.
+                if (AddDots && _scan != null && !_scan.IsScanning) { _scan.StartScanningAnyMode(); _startedDots = true; }
+                else if (!AddDots && _startedDots) { _scan?.Pause(); _startedDots = false; }
                 yield return LookOnce();
             }
+        }
+
+        /// <summary>Off (default): the AI only looks, and fits its guesses to dots already scanned.
+        /// On: it also captures new dots of everything in view while it scans.</summary>
+        public bool AddDots { get; private set; }
+        public void SetAddDots(bool on)
+        {
+            AddDots = on;
+            if (!on && _startedDots) { _scan?.Pause(); _startedDots = false; }
         }
 
         /// <summary>The AI scan button: starts a 20-second scan, or finishes the running one early.</summary>

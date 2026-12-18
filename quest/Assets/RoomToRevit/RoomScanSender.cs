@@ -39,8 +39,6 @@ namespace RoomToRevit
 
         public string StatusText => _statusText;
         public void SetStatus(string s) => _statusText = s;
-        public void SendToRevit() => SendRoom(true);
-        public void SaveOnHeadset() => SendRoom(false);
 
         public void ReloadRoom()
         {
@@ -101,121 +99,176 @@ namespace RoomToRevit
 
         // ---------- Building the room data ----------
 
-        private void SendRoom(bool toPc)
-        {
-            if (_sending) return;
-            var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
-            bool cloud = RoomModel.Mode == ScanMode.PointCloud || RoomModel.Mode == ScanMode.Mesh;
-            var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
+        public bool Busy => _sending;
 
-            // 3D modeling mode: walls, doors, windows, furniture (with your edits), no dots.
-            // Point cloud mode: only the dots and photos; Revit leaves the model alone.
+        /// <summary>
+        /// Everything in one message: the kept walls, doors, windows and furniture, plus the dots
+        /// and camera photos. With kept walls Revit builds the model (and the scan layers if there
+        /// are dots); without walls it builds only the scan layers. Null (and a status) if empty.
+        /// </summary>
+        private byte[] BuildPayload(out string summary)
+        {
+            summary = "";
+            var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
+            var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
             RoomData data = model != null ? model.CopyForSending() : null;
-            float floorY = model != null && model.Data != null ? model.FloorY : 0f; // without a room, the tracking floor
-            if (data == null)
-            {
-                if (!cloud) { _statusText = "No room yet. Build it in 3D modeling mode: Walls from point cloud, or Tap walls."; return; }
-                data = new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
-            }
-            if (!cloud && (data.walls == null || data.walls.Length == 0))
-            {
-                _statusText = model != null && model.SuggestionCount > 0
-                    ? "The walls are still grey guesses: Keep them (SELECTED > Keep all) before sending."
-                    : "No walls yet. Build the room: Walls from point cloud, or Tap walls.";
-                return;
-            }
+            float floorY = model != null && model.Data != null ? model.FloorY : 0f;
+            data ??= new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
+            bool hasWalls = data.walls != null && data.walls.Length > 0;
             data.capturedAt = DateTime.UtcNow.ToString("o");
             data.device = SystemInfo.deviceModel;
-            data.mode = cloud ? "pointcloud" : "model";
+            data.mode = hasWalls ? "model" : "pointcloud";
             data.headsetFloorY = floorY;
 
-            byte[] payload;
-            using (var ms = new MemoryStream())
+            using var ms = new MemoryStream();
+            var points = new MemoryStream();
+            var photos = new MemoryStream();
+            data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
+            data.keyframes = data.scanPoints > 0 ? scan.WritePhotos(photos, floorY) : 0;
+            if (!hasWalls && data.scanPoints == 0)
             {
-                var points = new MemoryStream();
-                var photos = new MemoryStream();
-                if (cloud)
-                {
-                    data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
-                    if (data.scanPoints == 0) { _statusText = "No dots yet. Press Start scan and look around first."; return; }
-                    // Camera photos for the texture go after the points.
-                    data.keyframes = scan.WritePhotos(photos, floorY);
-                }
-                string line = JsonUtility.ToJson(data, false) + "\n";
-                byte[] head = Encoding.UTF8.GetBytes(line);
-                ms.Write(head, 0, head.Length);
-                points.Position = 0;
-                points.CopyTo(ms);
-                photos.Position = 0;
-                photos.CopyTo(ms);
-                payload = ms.ToArray();
+                _statusText = model != null && model.SuggestionCount > 0
+                    ? "Nothing kept yet: the walls/furniture are grey guesses. Keep them first (SELECTED > Keep)."
+                    : "Nothing to save yet: build the room (3D modeling) or scan dots (Point cloud).";
+                return null;
             }
+            byte[] head = Encoding.UTF8.GetBytes(JsonUtility.ToJson(data, false) + "\n");
+            ms.Write(head, 0, head.Length);
+            points.Position = 0; points.CopyTo(ms);
+            photos.Position = 0; photos.CopyTo(ms);
+            summary = $"{data.walls.Length} walls, {data.openings.Length} doors/windows, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {data.keyframes} photos";
+            return ms.ToArray();
+        }
 
-            string file;
-            try { file = SaveCopy(payload, data.scanPoints > 0); }
-            catch (Exception e) { file = "(not saved: " + e.Message + ")"; }
+        public static string ScansDir => Path.Combine(Application.persistentDataPath, "scans");
+        public static string ExportsDir => Path.Combine(Application.persistentDataPath, "exports");
 
-            if (!toPc)
+        /// <summary>A file name made safe: letters, digits, - and _ only.</summary>
+        public static string CleanName(string name)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in (name ?? "").Trim())
+                sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : c == ' ' ? '_' : '\0');
+            string s = sb.ToString().Replace("\0", "");
+            return s.Length == 0 ? "room_" + DateTime.Now.ToString("yyyyMMdd_HHmm") : s;
+        }
+
+        public static string DefaultName() => "room_" + DateTime.Now.ToString("yyyyMMdd_HHmm");
+
+        /// <summary>Files > Save on headset, with the name you typed. Returns the file, or null.</summary>
+        public string SaveAs(string name)
+        {
+            var payload = BuildPayload(out string summary);
+            if (payload == null) return null;
+            try
             {
-                _statusText = $"Saved: {Path.GetFileName(file)}";
-                return;
+                Directory.CreateDirectory(ScansDir);
+                string file = Path.Combine(ScansDir, CleanName(name) + ".r2rscan");
+                File.WriteAllBytes(file, payload);
+                _statusText = $"Saved \"{Path.GetFileNameWithoutExtension(file)}\": {summary}.";
+                return file;
             }
+            catch (Exception e) { _statusText = "Couldn't save: " + e.Message; return null; }
+        }
 
+        /// <summary>Files > Export as Revit: a .r2rscan in the exports folder (Revit: Room to Revit > Import Scan File),
+        /// plus the mesh (OBJ) and dots (PLY).</summary>
+        public void ExportAsRevit(string name)
+        {
+            var payload = BuildPayload(out string summary);
+            if (payload == null) return;
+            try
+            {
+                Directory.CreateDirectory(ExportsDir);
+                string clean = CleanName(name);
+                File.WriteAllBytes(Path.Combine(ExportsDir, clean + ".r2rscan"), payload);
+                _statusText = $"Exported \"{clean}.r2rscan\" ({summary}). In Revit: Import Scan File.";
+                FindFirstObjectByType<LayerView>()?.ExportFiles(clean);
+            }
+            catch (Exception e) { _statusText = "Couldn't export: " + e.Message; }
+        }
+
+        public class SavedFile { public string Path, Name; public DateTime When; public long Bytes; }
+
+        /// <summary>Files saved on the headset, newest first.</summary>
+        public static List<SavedFile> SavedFiles()
+        {
+            var list = new List<SavedFile>();
+            if (!Directory.Exists(ScansDir)) return list;
+            foreach (var f in Directory.GetFiles(ScansDir))
+            {
+                if (!f.EndsWith(".r2rscan") && !f.EndsWith(".json")) continue;
+                var fi = new FileInfo(f);
+                list.Add(new SavedFile { Path = f, Name = Path.GetFileNameWithoutExtension(f), When = fi.LastWriteTime, Bytes = fi.Length });
+            }
+            list.Sort((x, y) => y.When.CompareTo(x.When));
+            return list;
+        }
+
+        /// <summary>Files > Link to Revit: sends the current room (file = null) or a saved file to Revit's Live Link.</summary>
+        public void LinkToRevit(string file)
+        {
+            if (_sending) { _statusText = "Still sending the last one..."; return; }
+            byte[] payload; string what;
+            if (file == null)
+            {
+                payload = BuildPayload(out string summary);
+                if (payload == null) return;
+                what = "the current room (" + summary + ")";
+            }
+            else
+            {
+                try { payload = File.ReadAllBytes(file); }
+                catch (Exception e) { _statusText = "Couldn't read the file: " + e.Message; return; }
+                what = "\"" + Path.GetFileNameWithoutExtension(file) + "\"";
+            }
             string pc = TargetPc();
             if (string.IsNullOrEmpty(pc))
             {
-                _statusText = $"Saved {Path.GetFileName(file)}, but no PC found.\nStart Live Link in Revit, same Wi-Fi.";
+                _statusText = "No PC found. In Revit press Live Link (PC and headset on the same Wi-Fi), then try again.";
                 return;
             }
-
             _sending = true;
-            _statusText = cloud
-                ? $"Sending {data.scanPoints:N0} dots + {data.keyframes} photos to Revit..."
-                : "Sending the Revit model...";
-            int walls = data.walls.Length, openings = data.openings.Length, furniture = data.furniture?.Length ?? 0;
-            int pts = data.scanPoints, photosSent = data.keyframes;
+            _statusText = $"Linking {what} to Revit...";
             Task.Run(() =>
             {
                 try
                 {
                     using var client = new TcpClient();
                     if (!client.ConnectAsync(pc, DataPort).Wait(5000))
-                        throw new Exception("PC did not answer within 5 seconds.");
+                        throw new Exception("PC did not answer within 5 seconds. Is Live Link on in Revit?");
                     client.SendTimeout = 60000;
-                    client.ReceiveTimeout = 60000;
+                    client.ReceiveTimeout = 120000;
                     using var stream = client.GetStream();
                     stream.Write(payload, 0, payload.Length);
                     stream.Flush();
                     using var reader = new StreamReader(stream, Encoding.UTF8);
                     string reply = reader.ReadLine() ?? "";
-                    _statusText = reply.StartsWith("OK")
-                        ? (cloud ? $"Sent {pts:N0} dots + {photosSent} photos.\nRevit is building the point cloud and mesh."
-                                 : $"Sent {walls} walls, {openings} doors/windows, {furniture} furniture.\nRevit is building the model.")
-                        : "Revit replied: " + reply;
+                    _statusText = reply.StartsWith("OK") ? $"Linked {what}. Revit is building it." : "Revit replied: " + reply;
                 }
-                catch (Exception e)
-                {
-                    _statusText = "Sending failed: " + e.Message;
-                }
+                catch (Exception e) { _statusText = "Linking failed: " + e.GetBaseException().Message; }
                 finally { _sending = false; }
             });
         }
 
-        // ---------- Loading a saved file back ----------
+        // Old names, kept for anything still calling them.
+        public void SendToRevit() => LinkToRevit(null);
+        public void SaveOnHeadset() => SaveAs(DefaultName());
 
-        /// <summary>Files > Import last saved: loads the newest file saved on the headset (model, dots and photos).</summary>
+        // ---------- Opening a saved file ----------
+
+        /// <summary>Files > Open files: loads a saved file (model, dots and photos).</summary>
+        public void OpenFile(string file)
+        {
+            if (file == null || !File.Exists(file)) { _statusText = "That file is gone."; return; }
+            StartCoroutine(Import(file));
+        }
+
         public void ImportLastSaved()
         {
-            string dir = Path.Combine(Application.persistentDataPath, "scans");
-            string newest = null; DateTime when = DateTime.MinValue;
-            if (Directory.Exists(dir))
-                foreach (var f in Directory.GetFiles(dir))
-                {
-                    var t = File.GetLastWriteTime(f);
-                    if (t > when) { when = t; newest = f; }
-                }
-            if (newest == null) { _statusText = "Nothing saved on the headset yet (Files > Save on headset)."; return; }
-            StartCoroutine(Import(newest));
+            var files = SavedFiles();
+            if (files.Count == 0) { _statusText = "Nothing saved on the headset yet (Files > Save on headset)."; return; }
+            OpenFile(files[0].Path);
         }
 
         private System.Collections.IEnumerator Import(string file)
@@ -269,15 +322,6 @@ namespace RoomToRevit
             _statusText = $"Loaded {Path.GetFileName(file)}: {data.walls?.Length ?? 0} walls, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {photos} photos.";
         }
 
-        private static string SaveCopy(byte[] payload, bool hasScan)
-        {
-            string dir = Path.Combine(Application.persistentDataPath, "scans");
-            Directory.CreateDirectory(dir);
-            string ext = hasScan ? "r2rscan" : "json";
-            string file = Path.Combine(dir, $"room_{DateTime.Now:yyyyMMdd_HHmmss}.{ext}");
-            File.WriteAllBytes(file, payload);
-            return file;
-        }
 
         // ---------- Finding the PC ----------
 

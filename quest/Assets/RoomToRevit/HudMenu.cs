@@ -34,7 +34,9 @@ namespace RoomToRevit
         const string ScaleKey = "r2r_menu_scale";
         const string PlaceKey = "r2r_menu_place";
         const float MinScale = 0.5f, MaxScale = 2.5f;
-        const float HandheldScale = 0.55f;
+        const string HandScaleKey = "r2r_menu_hand_scale";
+        private float _handScale = 0.55f;  // handheld menu size, resized on its own
+        private float CurScale => _place == Placement.Handheld ? _handScale : _scale;
 
         public enum Placement { Fixed, Follow, Handheld }
 
@@ -77,7 +79,7 @@ namespace RoomToRevit
         private HudButton _wallsAutoBtn, _tapBtn, _aiBtn, _selectBtn, _shapeBtn, _objUndoBtn;
         private HudButton _keepBtn, _typeBtn, _copyBtn, _deleteBtn;
         private GameObject _toolsGroup, _buildGroup, _aiGroup;
-        private HudButton _editTab, _aiTab, _aiScanBtn, _aiKeepAllBtn;
+        private HudButton _editTab, _aiTab, _aiScanBtn, _aiKeepAllBtn, _aiDotsBtn;
         private readonly TextMesh[] _aiRows = new TextMesh[4];
         private TextMesh _aiInfo;
         /// <summary>3D modeling is on its AI scan sub-tab: A keeps / B deletes the guess under the laser.</summary>
@@ -137,6 +139,7 @@ namespace RoomToRevit
             _mesh = FindFirstObjectByType<MeshLayer>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _place = (Placement)Mathf.Clamp(PlayerPrefs.GetInt(PlaceKey, 0), 0, 2);
+            _handScale = Mathf.Clamp(PlayerPrefs.GetFloat(HandScaleKey, 0.55f), 0.3f, 1.5f);
             BuildPanel();
             ApplyScale();
             BuildLaser();
@@ -233,62 +236,64 @@ namespace RoomToRevit
             _meshInfo = Text(g, "", new Vector3(-PanelW / 2 + 0.025f, r2 - 0.04f, -0.001f), 0.0010f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
         }
 
+        // 3D modeling rows, evenly spaced: BUILD, sub-tabs (Edit | AI scan), then TOOLS/SELECTED or AI SCAN/FOUND.
+        const float MBuild = 0.068f, MTabs = 0.024f, MRow2 = -0.036f, MRow3 = -0.106f, MH = 0.042f;
+
         private void BuildModel()
         {
             _modelGroup = Group("3D modeling buttons");
             var g = _modelGroup.transform;
-            Section(g, "BUILD", Row1 + 0.035f);
-            _wallsAutoBtn = Button(g, "Walls from point cloud", Col(0, 4), Row1, ColW(4), RowH, () => { _builder?.Cancel(); _builder?.RunAuto(); });
-            _tapBtn = Button(g, "Tap walls", Col(1, 4), Row1, ColW(4), RowH, () => { _objEdit?.Off(); _builder?.StartTap(); });
-            _aiBtn = Button(g, "AI furniture scan", Col(2, 4), Row1, ColW(4), RowH, () => SetAiTab(true));
-            Button(g, "Start over (empty room)", Col(3, 4), Row1, ColW(4), RowH,
+            Section(g, "BUILD", MBuild + 0.03f);
+            _wallsAutoBtn = Button(g, "Walls from point cloud", Col(0, 4), MBuild, ColW(4), MH, () => { _builder?.Cancel(); _builder?.RunAuto(); });
+            _tapBtn = Button(g, "Tap walls", Col(1, 4), MBuild, ColW(4), MH, () => { _objEdit?.Off(); _builder?.StartTap(); });
+            _aiBtn = Button(g, "AI furniture scan", Col(2, 4), MBuild, ColW(4), MH, () => SetAiTab(true));
+            Button(g, "Start over (empty room)", Col(3, 4), MBuild, ColW(4), MH,
                 () => Confirm("Start over?\nAll walls, doors, windows and furniture are removed. The dots stay.", "Start over", () =>
                 {
                     _builder?.Cancel(); _ai?.Forget();
                     FindFirstObjectByType<RoomModel>()?.Clear();
                 }), color: DangerColor);
 
-            // Sub-tabs on the BUILD line: Edit (Select / Edit shape) | AI scan
-            float tabY = Row1 + 0.035f, tabW = 0.085f;
-            _editTab = Button(g, "Edit", PanelW / 2 - 0.025f - tabW * 1.5f - 0.004f, tabY, tabW, 0.024f, () => SetAiTab(false), withText: true);
-            _aiTab = Button(g, "AI scan", PanelW / 2 - 0.025f - tabW / 2, tabY, tabW, 0.024f, () => SetAiTab(true), withText: true);
+            // Sub-tabs on their own line under BUILD: Edit (Select / Edit shape) | AI scan
+            _editTab = Button(g, "Edit", Col(0, 2), MTabs, ColW(2), 0.028f, () => SetAiTab(false), withText: true);
+            _aiTab = Button(g, "AI scan", Col(1, 2), MTabs, ColW(2), 0.028f, () => SetAiTab(true), withText: true);
 
             BuildAiScan(g);
 
             _toolsGroup = new GameObject("Tools"); _toolsGroup.transform.SetParent(g, false);
             var t = _toolsGroup.transform;
-            Section(t, "TOOLS", Row2 + 0.035f);
-            _selectBtn = Button(t, "Select", Col(0, 3), Row2, ColW(3), RowH, () => { _objEdit?.Off(); }, withText: true);
-            _shapeBtn = Button(t, "Edit shape", Col(1, 3), Row2, ColW(3), RowH, () => { if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); } }, withText: true);
-            _objUndoBtn = Button(t, "Undo last change (Y)", Col(2, 3), Row2, ColW(3), RowH, () => _objEdit?.Undo());
+            Section(t, "TOOLS", MRow2 + 0.03f);
+            _selectBtn = Button(t, "Select", Col(0, 3), MRow2, ColW(3), MH, () => { _objEdit?.Off(); }, withText: true);
+            _shapeBtn = Button(t, "Edit shape", Col(1, 3), MRow2, ColW(3), MH, () => { if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); } }, withText: true);
+            _objUndoBtn = Button(t, "Undo last change (Y)", Col(2, 3), MRow2, ColW(3), MH, () => _objEdit?.Undo());
 
-            Section(t, "SELECTED", Row3 + 0.035f);
-            _keepBtn = Button(t, "Keep", Col(0, 4), Row3, ColW(4), RowH, () =>
+            Section(t, "SELECTED", MRow3 + 0.03f);
+            _keepBtn = Button(t, "Keep", Col(0, 4), MRow3, ColW(4), MH, () =>
             {
                 if (_editor == null) return;
                 if (_editor.Selected != null) _editor.KeepSelected();
                 else FindFirstObjectByType<RoomModel>()?.KeepAll();
             }, color: OnColor);
-            _typeBtn = Button(t, "Change type", Col(1, 4), Row3, ColW(4), RowH, () => _editor?.ChangeType());
-            _copyBtn = Button(t, "Copy", Col(2, 4), Row3, ColW(4), RowH, () =>
+            _typeBtn = Button(t, "Change type", Col(1, 4), MRow3, ColW(4), MH, () => _editor?.ChangeType());
+            _copyBtn = Button(t, "Copy", Col(2, 4), MRow3, ColW(4), MH, () =>
             {
                 var id = _model2?.Duplicate(_editor?.Selected);
                 if (id != null) _editor?.Select(id);
             });
-            _deleteBtn = Button(t, "Delete", Col(3, 4), Row3, ColW(4), RowH, () => _editor?.DeleteSelected());
-            _editInfo = Text(t, "", new Vector3(-PanelW / 2 + 0.025f, Row3 - 0.032f, -0.001f), 0.0010f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+            _deleteBtn = Button(t, "Delete", Col(3, 4), MRow3, ColW(4), MH, () => _editor?.DeleteSelected());
+            _editInfo = Text(t, "", new Vector3(-PanelW / 2 + 0.025f, MRow3 - 0.03f, -0.001f), 0.0010f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
 
             // Building the room (Tap walls steps): takes the place of TOOLS and SELECTED.
             _buildGroup = new GameObject("Building"); _buildGroup.transform.SetParent(g, false);
             var b = _buildGroup.transform;
-            Section(b, "BUILDING", Row2 + 0.035f);
+            Section(b, "BUILDING", MRow2 + 0.03f);
             float bw = ColW(5);
-            Button(b, "Undo", Col(0, 5), Row2, bw, RowH, () => _builder?.Undo());
-            _nextBtn = Button(b, "Next step", Col(1, 5), Row2, bw, RowH, () => _builder?.Next(), color: OnColor);
-            _doorBtn = Button(b, "Door", Col(2, 5), Row2, bw, RowH, () => _builder?.SetOpeningKind(true));
-            _windowBtn = Button(b, "Window", Col(3, 5), Row2, bw, RowH, () => _builder?.SetOpeningKind(false));
-            Button(b, "Stop", Col(4, 5), Row2, bw, RowH, () => { if (_builder != null && _builder.Current == RoomBuilderTool.Step.Openings) _builder.Done(); else _builder?.Cancel(); });
-            _buildInfo = Text(b, "", new Vector3(-PanelW / 2 + 0.025f, Row2 - 0.035f, -0.001f), 0.0010f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+            Button(b, "Undo", Col(0, 5), MRow2, bw, MH, () => _builder?.Undo());
+            _nextBtn = Button(b, "Next step", Col(1, 5), MRow2, bw, MH, () => _builder?.Next(), color: OnColor);
+            _doorBtn = Button(b, "Door", Col(2, 5), MRow2, bw, MH, () => _builder?.SetOpeningKind(true));
+            _windowBtn = Button(b, "Window", Col(3, 5), MRow2, bw, MH, () => _builder?.SetOpeningKind(false));
+            Button(b, "Stop", Col(4, 5), MRow2, bw, MH, () => { if (_builder != null && _builder.Current == RoomBuilderTool.Step.Openings) _builder.Done(); else _builder?.Cancel(); });
+            _buildInfo = Text(b, "", new Vector3(-PanelW / 2 + 0.025f, MRow2 - 0.03f, -0.001f), 0.0010f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
             _buildGroup.SetActive(false);
         }
 
@@ -297,21 +302,22 @@ namespace RoomToRevit
         {
             _aiGroup = new GameObject("AI scan"); _aiGroup.transform.SetParent(g, false);
             var a = _aiGroup.transform;
-            Section(a, "AI SCAN", Row2 + 0.035f);
-            _aiScanBtn = Button(a, "Scanning", Col(0, 3), Row2, ColW(3), RowH, () =>
+            Section(a, "AI SCAN", MRow2 + 0.03f);
+            _aiScanBtn = Button(a, "Scanning", Col(0, 4), MRow2, ColW(4), MH, () =>
             {
                 if (_ai == null) return;
                 if (_ai.Enabled) _ai.StopScan(); else _ai.StartScan(float.PositiveInfinity);
-            }, withText: true);
-            _aiKeepAllBtn = Button(a, "Keep all guesses", Col(1, 3), Row2, ColW(3), RowH, () => _ai?.KeepAll(), withText: true);
-            Button(a, "Delete all guesses", Col(2, 3), Row2, ColW(3), RowH,
+            });
+            _aiDotsBtn = Button(a, "AI scan + add dots", Col(1, 4), MRow2, ColW(4), MH, () => _ai?.SetAddDots(!_ai.AddDots));
+            _aiKeepAllBtn = Button(a, "Keep all guesses", Col(2, 4), MRow2, ColW(4), MH, () => _ai?.KeepAll());
+            Button(a, "Delete all guesses", Col(3, 4), MRow2, ColW(4), MH,
                 () => Confirm("Delete all AI guesses?\nKept furniture stays.", "Delete all", () => _ai?.DeleteAllGuesses()),
-                withText: true, color: DangerColor);
-            float y = Row3 + 0.035f;
+                color: DangerColor);
+            float y = MRow3 + 0.03f;
             Section(a, "FOUND", y);
             for (int i = 0; i < _aiRows.Length; i++)
-                _aiRows[i] = Text(a, "", new Vector3(-PanelW / 2 + 0.03f, y - 0.022f - i * 0.022f, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
-            _aiInfo = Text(a, "", new Vector3(-PanelW / 2 + 0.025f, y - 0.022f - _aiRows.Length * 0.022f, -0.001f), 0.0009f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+                _aiRows[i] = Text(a, "", new Vector3(-PanelW / 2 + 0.03f, y - 0.022f - i * 0.02f, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            _aiInfo = Text(a, "", new Vector3(-PanelW / 2 + 0.025f, y - 0.012f - _aiRows.Length * 0.02f, -0.001f), 0.0009f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
             _aiGroup.SetActive(false);
         }
 
@@ -362,6 +368,16 @@ namespace RoomToRevit
         /// <summary>The list shows the newest 4 measurements.</summary>
         private int ListIndex(int row) => Mathf.Max(0, (_measure?.Count ?? 0) - _listBtns.Length) + row;
 
+        // Files: main page (4 buttons), a file chooser (Link to Revit / Open files) and a keyboard (name for Save / Export).
+        private GameObject _filesMain, _filesPick, _filesKeys;
+        private TextMesh _filesStatus, _pickTitle, _keysTitle, _keysField, _pickPage;
+        private readonly HudButton[] _pickRows = new HudButton[5];
+        private List<RoomScanSender.SavedFile> _pickFiles = new List<RoomScanSender.SavedFile>();
+        private int _pickStart;
+        private bool _pickForLink;
+        private string _typed = "";
+        private Action<string> _keysDone;
+
         private void BuildFiles()
         {
             _filesGroup = Group("Files");
@@ -370,14 +386,123 @@ namespace RoomToRevit
             Quad(g, "Files background", new Vector2(PanelW - 0.03f, top - bottom), new Vector3(0, (top + bottom) / 2, -0.0015f), OverlayColor, 0.012f);
             Text(g, "FILES", new Vector3(-PanelW / 2 + 0.03f, top - 0.025f, -0.003f), 0.0012f, TextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
             Button(g, "Close", PanelW / 2 - 0.045f, top - 0.025f, 0.03f, 0.03f, () => ShowFiles(false), round: true);
+            // What happened (saving, linking...) shows here, inside the Files menu.
+            _filesStatus = Text(g, "", new Vector3(-PanelW / 2 + 0.03f, bottom + 0.05f, -0.003f), 0.0009f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+
+            // Main page
+            _filesMain = new GameObject("Files main"); _filesMain.transform.SetParent(g, false);
+            var m = _filesMain.transform;
             float h = 0.075f, y1 = top - 0.1f, y2 = y1 - h - 0.015f;
-            Button(g, "Send to Revit", Col(0, 2), y1, ColW(2), h, () => { _sender?.SendToRevit(); ShowFiles(false); }, withText: true, color: OnColor);
-            Button(g, "Save on headset", Col(1, 2), y1, ColW(2), h, () => { _sender?.SaveOnHeadset(); ShowFiles(false); }, withText: true);
-            Button(g, "Export files", Col(0, 2), y2, ColW(2), h, () => { _layers?.ExportFiles(); ShowFiles(false); }, withText: true);
-            Button(g, "Import last saved", Col(1, 2), y2, ColW(2), h, () => { _sender?.ImportLastSaved(); ShowFiles(false); }, withText: true);
-            Text(g, "Send to Revit: in 3D modeling mode the model goes; in Point cloud or Mesh mode\nthe dots and photos go. Exports and screenshots are saved on the headset in\nAndroid > data > ... > files > exports (copy them to the PC over USB).",
-                new Vector3(-PanelW / 2 + 0.03f, y2 - h / 2 - 0.02f, -0.003f), 0.0009f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+            Button(m, "Link to Revit", Col(0, 2), y1, ColW(2), h, () => ShowPicker(true), withText: true, color: OnColor);
+            Button(m, "Save on headset", Col(1, 2), y1, ColW(2), h, () => ShowKeyboard("Save on headset: type a name", n => _sender?.SaveAs(n)), withText: true);
+            Button(m, "Export as Revit", Col(0, 2), y2, ColW(2), h, () => ShowKeyboard("Export as Revit: type a name", n => _sender?.ExportAsRevit(n)), withText: true);
+            Button(m, "Open files", Col(1, 2), y2, ColW(2), h, () => ShowPicker(false), withText: true);
+            Button(m, "Quit app", PanelW / 2 - 0.025f - 0.06f, bottom + 0.075f, 0.11f, 0.032f,
+                () => Confirm("Quit Room to Revit?\nAnything not saved (Files > Save on headset) is lost.", "Quit", () =>
+                {
+                    Application.Quit();
+                }), withText: true, color: DangerColor);
+            Text(m, "Link to Revit: choose the current room or a file saved on the headset; Revit (Live Link)\nbuilds it. Save keeps the model, dots and photos under your name. Export as Revit\nmakes a .r2rscan for Revit's Import Scan File (+ OBJ mesh, PLY dots) in the exports folder.",
+                new Vector3(-PanelW / 2 + 0.03f, y2 - h / 2 - 0.02f, -0.003f), 0.0008f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+
+            // File chooser
+            _filesPick = new GameObject("Files chooser"); _filesPick.transform.SetParent(g, false);
+            var p = _filesPick.transform;
+            _pickTitle = Text(p, "", new Vector3(-PanelW / 2 + 0.03f, top - 0.06f, -0.003f), 0.0010f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
+            for (int i = 0; i < _pickRows.Length; i++)
+            {
+                int k = i;
+                _pickRows[i] = Button(p, "Row " + i, 0, top - 0.09f - i * 0.036f, PanelW - 0.07f, 0.031f, () => PickRow(k));
+            }
+            float py = top - 0.09f - _pickRows.Length * 0.036f;
+            Button(p, "< Back", Col(0, 4), py, ColW(4), 0.03f, () => ShowFilesPage(_filesMain));
+            Button(p, "Newer", Col(1, 4), py, ColW(4), 0.03f, () => { _pickStart = Mathf.Max(0, _pickStart - PickPerPage); FillPicker(); });
+            Button(p, "Older", Col(2, 4), py, ColW(4), 0.03f, () => { if (_pickStart + PickPerPage < PickTotal) _pickStart += PickPerPage; FillPicker(); });
+            _pickPage = Text(p, "", new Vector3(Col(3, 4), py, -0.003f), 0.0009f, SubTextColor, TextAnchor.MiddleCenter, FontStyle.Normal);
+
+            // Keyboard
+            _filesKeys = new GameObject("Files keyboard"); _filesKeys.transform.SetParent(g, false);
+            var k2 = _filesKeys.transform;
+            _keysTitle = Text(k2, "", new Vector3(-PanelW / 2 + 0.03f, top - 0.055f, -0.003f), 0.0010f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
+            Quad(k2, "Name field", new Vector2(PanelW - 0.07f, 0.034f), new Vector3(0, top - 0.088f, -0.002f), ButtonColor, 0.008f);
+            _keysField = Text(k2, "", new Vector3(-PanelW / 2 + 0.045f, top - 0.088f, -0.004f), 0.0013f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            string[] rows = { "1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm_" };
+            for (int r = 0; r < rows.Length; r++)
+                for (int c = 0; c < rows[r].Length; c++)
+                {
+                    char ch = rows[r][c];
+                    Button(k2, ch.ToString(), Col(c, 10), top - 0.135f - r * 0.04f, ColW(10), 0.034f, () => Type(ch));
+                }
+            float ky = top - 0.135f - 3 * 0.04f;
+            Button(k2, "<-", (Col(8, 10) + Col(9, 10)) / 2, ky, ColW(10) * 2 + 0.01f, 0.034f, () => { if (_typed.Length > 0) _typed = _typed.Substring(0, _typed.Length - 1); });
+            ky -= 0.045f;
+            Button(k2, "Cancel", Col(0, 4), ky, ColW(4), 0.036f, () => ShowFilesPage(_filesMain));
+            Button(k2, "space", Col(1, 4), ky, ColW(4), 0.036f, () => Type(' '));
+            Button(k2, "Clear", Col(2, 4), ky, ColW(4), 0.036f, () => _typed = "");
+            Button(k2, "OK", Col(3, 4), ky, ColW(4), 0.036f, () =>
+            {
+                var done = _keysDone; _keysDone = null;
+                ShowFilesPage(_filesMain);
+                done?.Invoke(_typed);
+            }, color: OnColor);
+
+            ShowFilesPage(_filesMain);
             _filesGroup.SetActive(false);
+        }
+
+        const int PickPerPage = 5;
+        private int PickTotal => _pickFiles.Count + (_pickForLink ? 1 : 0);
+
+        private void ShowFilesPage(GameObject page)
+        {
+            _filesMain.SetActive(page == _filesMain);
+            _filesPick.SetActive(page == _filesPick);
+            _filesKeys.SetActive(page == _filesKeys);
+        }
+
+        private void Type(char c) { if (_typed.Length < 40) _typed += c; }
+
+        private void ShowKeyboard(string title, Action<string> done)
+        {
+            _keysTitle.text = title;
+            _typed = RoomScanSender.DefaultName();
+            _keysDone = done;
+            ShowFilesPage(_filesKeys);
+        }
+
+        private void ShowPicker(bool forLink)
+        {
+            _pickForLink = forLink;
+            _pickTitle.text = forLink ? "LINK TO REVIT: choose what to send" : "OPEN FILES: choose a file saved on the headset";
+            _pickFiles = RoomScanSender.SavedFiles();
+            _pickStart = 0;
+            FillPicker();
+            ShowFilesPage(_filesPick);
+        }
+
+        private void FillPicker()
+        {
+            for (int i = 0; i < _pickRows.Length; i++)
+            {
+                int k = _pickStart + i;
+                bool has = k < PickTotal;
+                _pickRows[i].gameObject.SetActive(has);
+                if (!has) continue;
+                if (_pickForLink && k == 0) { _pickRows[i].SetLabel("Current room (what you see now, not saved)"); continue; }
+                var f = _pickFiles[k - (_pickForLink ? 1 : 0)];
+                _pickRows[i].SetLabel($"{f.Name}     {f.When:yyyy-MM-dd HH:mm}     {f.Bytes / 1048576f:0.0} MB");
+            }
+            int pages = Mathf.Max(1, (PickTotal + PickPerPage - 1) / PickPerPage);
+            _pickPage.text = PickTotal == 0 ? "No saved files" : $"Page {_pickStart / PickPerPage + 1} of {pages}";
+        }
+
+        private void PickRow(int row)
+        {
+            int k = _pickStart + row;
+            string file = _pickForLink && k == 0 ? null : _pickFiles[k - (_pickForLink ? 1 : 0)].Path;
+            ShowFilesPage(_filesMain);
+            if (_pickForLink) _sender?.LinkToRevit(file);
+            else _sender?.OpenFile(file);
         }
 
         private void BuildConfirm()
@@ -412,6 +537,7 @@ namespace RoomToRevit
 
         private void ShowFiles(bool on)
         {
+            if (_filesMain != null) ShowFilesPage(_filesMain);
             _confirmGroup.SetActive(false);
             _filesGroup.SetActive(on);
             _content.gameObject.SetActive(!on);
@@ -682,7 +808,7 @@ namespace RoomToRevit
 
         private void ApplyScale()
         {
-            if (_panel != null) _panel.localScale = Vector3.one * (_place == Placement.Handheld ? HandheldScale : _scale);
+            if (_panel != null) _panel.localScale = Vector3.one * CurScale;
         }
 
         private void RememberFollowOffset()
@@ -701,7 +827,7 @@ namespace RoomToRevit
                 if (LeftHandAnchor(out Vector3 at))
                 {
                     // Just above the left hand / controller, facing you, like a palm menu.
-                    float s = HandheldScale;
+                    float s = _handScale;
                     _panel.position = at + Vector3.up * (PanelH / 2 * s + 0.05f);
                     FaceHead(cam.transform.position);
                 }
@@ -799,6 +925,11 @@ namespace RoomToRevit
                 _pinBtn.SetOn(_place != Placement.Fixed);
             }
             _filesBtn?.SetOn(_filesGroup.activeSelf);
+            if (_filesGroup.activeSelf)
+            {
+                if (_filesStatus != null) _filesStatus.text = Wrap(LastLines(_sender != null ? _sender.StatusText : "", 3), 90);
+                if (_keysField != null && _filesKeys.activeSelf) _keysField.text = _typed + (Time.time % 1f < 0.5f ? "|" : "");
+            }
             if (_layers != null)
             {
                 Eye(_cloudEye, _layers.IsOn(LayerView.Layer.PointCloud));
@@ -909,6 +1040,8 @@ namespace RoomToRevit
         {
             if (_ai == null) return;
             _aiScanBtn?.SetOn(_ai.Enabled);
+            _aiDotsBtn?.SetOn(_ai.AddDots);
+            _aiDotsBtn?.SetLabel(_ai.AddDots ? "AI scan + add dots: ON (captures new dots)" : "AI scan + add dots: OFF (uses the dots you have)");
             _aiScanBtn?.SetLabel(_ai.Enabled ? "Scanning (press to pause)" : "Start scanning");
             int guesses = _ai.GuessCount;
             _aiKeepAllBtn?.SetLabel($"Keep all guesses ({guesses})");
@@ -1031,6 +1164,7 @@ namespace RoomToRevit
                 _dragging = _resizing = false;
                 RememberFollowOffset();
                 PlayerPrefs.SetFloat(ScaleKey, _scale);
+                PlayerPrefs.SetFloat(HandScaleKey, _handScale);
                 PlayerPrefs.Save();
             }
 
@@ -1068,6 +1202,18 @@ namespace RoomToRevit
                 DrawLaser(origin, dir, btnDist, true);
                 return;
             }
+            if (overUi && _place == Placement.Handheld && grip)
+            {
+                // Handheld: the menu stays on your hand, so the grip resizes it instead of moving it.
+                XrPointer.Buzz();
+                _resizing = true;
+                _dragWithGrip = true;
+                _dragDist = dist;
+                _resizeStartScale = CurScale;
+                _resizeStartDist = Mathf.Max(0.05f, Vector3.Distance(ray.GetPoint(dist), _panel.position));
+                DrawLaser(origin, dir, dist, true);
+                return;
+            }
             if (overUi && _place != Placement.Handheld && (grip || (click && (hitBtn == null || hitBtn == _handle))))
             {
                 // Grab the menu: grip anywhere on it, or trigger on the top bar / an empty part.
@@ -1079,13 +1225,13 @@ namespace RoomToRevit
                 DrawLaser(origin, dir, dist, true);
                 return;
             }
-            if (hitBtn == _corner && click && _place != Placement.Handheld)
+            if (hitBtn == _corner && click)
             {
                 XrPointer.Buzz();
                 _resizing = true;
                 _dragWithGrip = false;
                 _dragDist = dist;
-                _resizeStartScale = _scale;
+                _resizeStartScale = CurScale;
                 _resizeStartDist = Mathf.Max(0.05f, Vector3.Distance(ray.GetPoint(dist), _panel.position));
                 DrawLaser(origin, dir, dist, true);
                 return;
@@ -1203,7 +1349,8 @@ namespace RoomToRevit
 
         private void SetScale(float s)
         {
-            _scale = Mathf.Clamp(s, MinScale, MaxScale);
+            if (_place == Placement.Handheld) _handScale = Mathf.Clamp(s, 0.3f, 1.5f);
+            else _scale = Mathf.Clamp(s, MinScale, MaxScale);
             ApplyScale();
         }
 

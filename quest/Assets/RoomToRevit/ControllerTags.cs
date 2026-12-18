@@ -11,12 +11,17 @@ namespace RoomToRevit
 {
     public class ControllerTags : MonoBehaviour
     {
-        // A and B sit on the inner side of the right controller, the thumbstick on the outer side.
-        public Vector3 aSpot = new Vector3(-0.013f, 0.005f, -0.012f);
-        public Vector3 bSpot = new Vector3(-0.020f, 0.008f, 0.002f);
-        // X sits on the inner side of the left controller.
-        public Vector3 xSpot = new Vector3(0.013f, 0.005f, -0.012f);
-        public float lift = 0.028f;
+        // Spots measured from a headset screenshot (2026-12-18): the first version sat 1.5-2.5 cm too
+        // far towards the ring and a little left, was 2-3x too big, and the two tags overlapped.
+        // A is near the middle of the face; B is about 1.4 cm diagonally up and right of A.
+        public Vector3 aSpot = new Vector3(-0.007f, 0.006f, -0.014f);
+        public Vector3 bSpot = new Vector3(0.002f, 0.008f, -0.003f);
+        // X sits like A, mirrored, on the left controller.
+        public Vector3 xSpot = new Vector3(0.007f, 0.006f, -0.014f);
+        [Tooltip("How far the tag floats off the controller face, towards you (metres).")]
+        public float lift = 0.008f;
+        [Tooltip("Tag height (metres).")]
+        public float tagHeight = 0.0072f;
 
         static readonly Color Back = new Color(0.10f, 0.11f, 0.13f, 0.92f);
         static readonly Color Blue = new Color(0.09f, 0.47f, 0.95f, 1f);
@@ -116,15 +121,21 @@ namespace RoomToRevit
             Transform ts = rig.trackingSpace;
             Vector3 pos = ts.TransformPoint(OVRInput.GetLocalControllerPosition(c));
             Quaternion rot = ts.rotation * OVRInput.GetLocalControllerRotation(c);
-            Vector3 at = pos + rot * spot + Vector3.up * lift;
+            Vector3 button = pos + rot * spot;
+            // Just off the face, nudged towards your eyes so the tag sits over its button from where you look.
+            Vector3 toEye = (cam.transform.position - button).normalized;
+            Vector3 at = button + (rot * Vector3.up) * lift * 0.5f + toEye * lift;
             t.Go.transform.position = at;
             t.Go.transform.rotation = Quaternion.LookRotation(at - cam.transform.position, Vector3.up);
-            float w = 0.016f + text.Length * 0.0045f;
-            t.Go.transform.localScale = new Vector3(w, 0.016f, 1);
-            t.Icon.transform.localScale = new Vector3(1f / w, 1f / 0.016f, 1);
-            t.Text.transform.localScale = new Vector3(1f / w, 1f / 0.016f, 1);
-            t.Icon.transform.localPosition = new Vector3(-0.5f + 0.009f / w, 0, -0.001f);
-            t.Text.transform.localPosition = new Vector3(0.009f / w, 0, -0.001f);
+            float h = tagHeight, k = h / 0.016f; // sizes below were tuned for a 1.6 cm tag
+            float w = (0.016f + text.Length * 0.0045f) * k;
+            t.Go.transform.localScale = new Vector3(w, h, 1);
+            t.Icon.characterSize = 0.0008f * k;
+            t.Text.characterSize = 0.0006f * k;
+            t.Icon.transform.localScale = new Vector3(1f / w, 1f / h, 1);
+            t.Text.transform.localScale = new Vector3(1f / w, 1f / h, 1);
+            t.Icon.transform.localPosition = new Vector3(-0.5f + 0.009f * k / w, 0, -0.001f);
+            t.Text.transform.localPosition = new Vector3(0.009f * k / w, 0, -0.001f);
             t.Icon.text = icon.ToString();
             t.Text.text = text;
             t.Bg.material.color = on ?? Back;

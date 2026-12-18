@@ -71,10 +71,14 @@ If step 4 fails, copy the red error text and send it.
    - **Pin** (round button bottom left) switches how the menu stays, the icon changes each time:
      **Fixed in room** -> **Follows me** (same height and distance as you walk) ->
      **Handheld** (it sits above your left hand or left controller, like a palm menu).
-   - **Files** (top right): **Send to Revit**, **Save on headset**, **Export files**
-     (OBJ mesh + PLY points) and **Import last saved** (loads the newest saved file back:
-     model, dots and photos). In 3D modeling mode Send to Revit sends the model; in Point
-     cloud or Mesh mode it sends the dots and photos.
+   - **Files** (top right): **Link to Revit** (choose the current room or a file saved on the
+     headset; Revit's Live Link builds it), **Save on headset** (type a name on the keyboard;
+     saves the model, dots and photos), **Export as Revit** (type a name; makes a `.r2rscan` for
+     Revit's **Import Scan File**, plus OBJ mesh and PLY dots, in the exports folder),
+     **Open files** (choose a saved file to load back) and **Quit app** (asks first). What
+     happened shows at the bottom of the Files menu.
+   - **Handheld** menu: hold the **grip** on it (or drag the round resize button) to make it
+     bigger or smaller; its size is kept separately from the room menu's.
    - **Mode row**: Point cloud, Mesh, 3D modeling, Measure. The **eye** under each mode shows or
      hides that layer. Anything that deletes a lot asks **Are you sure?** first.
    - Small **tags above the controller buttons** show what A, B and X do in each mode.

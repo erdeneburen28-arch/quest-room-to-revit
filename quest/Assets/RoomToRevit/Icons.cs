@@ -30,6 +30,7 @@ namespace RoomToRevit
         public static readonly Dictionary<string, string> Pair = new Dictionary<string, string>
         {
             ["Point cloud spray meshing"] = "\ue3ea\ue1b3",   // grain + ray gun
+            ["AI scan + add dots"] = "\uf06c\ue3ea",          // smart_toy + grain
         };
 
         /// <summary>Button name -> icon.</summary>
@@ -87,6 +88,10 @@ namespace RoomToRevit
             ["Clear all"] = '\ue16c',       // delete_sweep
             // Files
             ["Send to Revit"] = '\ue163',   // send
+            ["Link to Revit"] = '\ue157',   // link
+            ["Export as Revit"] = '\ue2c4', // file_download
+            ["Open files"] = '\ue2c7',      // folder
+            ["Quit app"] = '\ue8ac',        // power_settings_new
             ["Save on headset"] = '\ue161', // save
             ["Export files"] = '\ue2c4',    // file_download
             ["Import last saved"] = '\ue2c6', // file_upload

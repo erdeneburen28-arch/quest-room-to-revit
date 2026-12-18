@@ -71,15 +71,16 @@ namespace RoomToRevit
         /// Saves the scan, a coloured OBJ mesh and a PLY point cloud on the headset, in
         /// Android/data/(app)/files/exports. Copy them to the PC over USB.
         /// </summary>
-        public void ExportFiles()
+        public void ExportFiles(string baseName = null)
         {
-            if (_scan == null || _scan.CellCount == 0) { _sender?.SetStatus("Nothing to export yet. Start a scan first."); return; }
+            if (_scan == null || _scan.CellCount == 0) { if (baseName == null) _sender?.SetStatus("Nothing to export yet. Start a scan first."); return; }
+            string before = _sender != null ? _sender.StatusText : "";
             var input = _scan.Snapshot();
             var views = _scan.HeadsetViews();
             string dir = Path.Combine(Application.persistentDataPath, "exports");
             Directory.CreateDirectory(dir);
-            string name = "scan_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            _sender?.SetStatus("Exporting...");
+            string name = baseName ?? "scan_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            _sender?.SetStatus(before + "\nMaking the mesh (OBJ) and dots (PLY) files...");
             float voxel = 0.02f;
             Task.Run(() =>
             {
@@ -97,8 +98,7 @@ namespace RoomToRevit
                 if (t.IsFaulted) _sender?.SetStatus("Export failed: " + t.Exception?.GetBaseException().Message);
                 else
                 {
-                    _sender?.SaveOnHeadset(); // the raw scan, for Revit's Import Scan File
-                    _sender?.SetStatus($"Exported {name}: mesh ({t.Result:N0} triangles) + points.\nOn the PC: Quest 3S > Android > data > ... > files > exports");
+                    _sender?.SetStatus(before + $"\nAlso {name}_mesh.obj ({t.Result:N0} triangles) + {name}_points.ply. On the PC: Quest 3S > Android > data > ... > files > exports");
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
