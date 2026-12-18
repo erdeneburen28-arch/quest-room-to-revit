@@ -79,6 +79,119 @@ namespace RoomToRevit
         private static float Dot(float[] a, float[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     }
 
+    /// <summary>
+    /// Straight-on photos of flat surfaces (a wall, the floor, the ceiling): every pixel of a
+    /// rectangle in space is looked up in the photos that saw that spot best. Used for the photo
+    /// materials on Revit walls. Prepare once, then Render each surface.
+    /// </summary>
+    public sealed class PlanePhotos
+    {
+        private const int Tile = 32, Best = 3;
+        private readonly List<TexView> _vs = new List<TexView>();
+        public int PhotoCount => _vs.Count;
+
+        public PlanePhotos(IList<TexView> views, ScanMesh occluder)
+        {
+            if (views == null) return;
+            foreach (var v in views) if (v != null && v.Prepare()) _vs.Add(v);
+            if (occluder != null && occluder.TriangleCount > 0)
+            {
+                var OV = occluder.V.ToArray(); var OT = occluder.T.ToArray();
+                Parallel.For(0, _vs.Count, i => Texturer.RenderDepthFor(_vs[i], OV, OT));
+            }
+        }
+
+        /// <summary>
+        /// RGB image (row 0 = bottom) of the rectangle origin + s*u + t*v (s, t in 0..1), w x h pixels.
+        /// coverage = share of pixels that a photo saw without anything in front.
+        /// </summary>
+        public byte[] Render(float[] o, float[] u, float[] v, int w, int h, out float coverage)
+        {
+            coverage = 0;
+            if (_vs.Count == 0 || w <= 0 || h <= 0) return null;
+            var img = new byte[w * h * 3];
+            float nx = u[1] * v[2] - u[2] * v[1], ny = u[2] * v[0] - u[0] * v[2], nz = u[0] * v[1] - u[1] * v[0];
+            float nl = MathF.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-9f) return null;
+            nx /= nl; ny /= nl; nz /= nl;
+            int tx = (w + Tile - 1) / Tile, ty = (h + Tile - 1) / Tile;
+            int seen = 0;
+            Parallel.For(0, tx * ty, ti =>
+            {
+                int x0 = (ti % tx) * Tile, y0 = (ti / tx) * Tile;
+                int x1 = Math.Min(w, x0 + Tile), y1 = Math.Min(h, y0 + Tile);
+                var best = new int[Best]; var score = new float[Best];
+                int n = Pick(o, u, v, nx, ny, nz, (x0 + x1) * 0.5f / w, (y0 + y1) * 0.5f / h, true, best, score);
+                bool occlusionChecked = n > 0;
+                if (n == 0) n = Pick(o, u, v, nx, ny, nz, (x0 + x1) * 0.5f / w, (y0 + y1) * 0.5f / h, false, best, score);
+                int local = 0;
+                for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    float s = (x + 0.5f) / w, t = (y + 0.5f) / h;
+                    float X = o[0] + s * u[0] + t * v[0], Y = o[1] + s * u[1] + t * v[1], Z = o[2] + s * u[2] + t * v[2];
+                    float r = 0, g = 0, b = 0, ws = 0;
+                    for (int k = 0; k < n; k++)
+                    {
+                        var view = _vs[best[k]];
+                        if (!view.Project(X, Y, Z, out float pu, out float pv, out float d)) continue;
+                        if (pu < 0 || pu > 1 || pv < 0 || pv > 1) continue;
+                        if (occlusionChecked && view.Depth != null && !Clear(view, pu, pv, d)) continue;
+                        Texturer.SampleFor(view, pu, pv, out float sr, out float sg, out float sb);
+                        r += score[k] * sr; g += score[k] * sg; b += score[k] * sb; ws += score[k];
+                    }
+                    int oi = (y * w + x) * 3;
+                    if (ws <= 0) { img[oi] = img[oi + 1] = img[oi + 2] = 128; continue; }
+                    img[oi] = (byte)Math.Clamp((int)(r / ws + 0.5f), 0, 255);
+                    img[oi + 1] = (byte)Math.Clamp((int)(g / ws + 0.5f), 0, 255);
+                    img[oi + 2] = (byte)Math.Clamp((int)(b / ws + 0.5f), 0, 255);
+                    if (occlusionChecked) local++;
+                }
+                Interlocked.Add(ref seen, local);
+            });
+            coverage = seen / (float)(w * h);
+            return img;
+        }
+
+        // Flat surfaces sit a few cm off the scanned surface, so allow more slack than the mesh texture does.
+        private static bool Clear(TexView v, float u, float vv, float depth)
+        {
+            int x = Math.Clamp((int)(u * v.DW), 0, v.DW - 1), y = Math.Clamp((int)(vv * v.DH), 0, v.DH - 1);
+            return depth <= v.Depth[y * v.DW + x] + 0.15f + 0.03f * depth;
+        }
+
+        private int Pick(float[] o, float[] u, float[] v, float nx, float ny, float nz, float s, float t, bool occl, int[] best, float[] score)
+        {
+            float mx = o[0] + s * u[0] + t * v[0], my = o[1] + s * u[1] + t * v[1], mz = o[2] + s * u[2] + t * v[2];
+            int n = 0;
+            for (int vi = 0; vi < _vs.Count; vi++)
+            {
+                var view = _vs[vi];
+                float dx = view.O[0] - mx, dy = view.O[1] - my, dz = view.O[2] - mz;
+                float dist = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (dist < 1e-3f) continue;
+                float cos = MathF.Abs(dx * nx + dy * ny + dz * nz) / dist;
+                if (cos < 0.2f) continue;
+                if (!view.Project(mx, my, mz, out float pu, out float pv, out float depth)) continue;
+                if (pu < 0.02f || pu > 0.98f || pv < 0.02f || pv > 0.98f) continue;
+                if (occl && view.Depth != null && !Clear(view, pu, pv, depth)) continue;
+                float ru = pu - 0.5f, rv = pv - 0.5f;
+                float sc = cos * cos * (1f - 1.2f * (ru * ru + rv * rv)) / (depth * depth);
+                sc *= sc;
+                int pos = n < best.Length ? n : best.Length;
+                while (pos > 0 && score[pos - 1] < sc) pos--;
+                if (pos >= best.Length) continue;
+                int last = Math.Min(n, best.Length - 1);
+                for (int k = last; k > pos; k--) { best[k] = best[k - 1]; score[k] = score[k - 1]; }
+                best[pos] = vi; score[pos] = sc;
+                if (n < best.Length) n++;
+            }
+            int keep = n;
+            for (int k = 1; k < n; k++) if (score[k] < score[0] * 0.15f) { keep = k; break; }
+            return keep;
+        }
+    }
+
     public class TexturedMesh
     {
         public int AtlasSize;
@@ -340,6 +453,9 @@ namespace RoomToRevit
         }
 
         // ---------- Depth images ----------
+
+        internal static void RenderDepthFor(TexView v, float[] V, int[] T) => RenderDepth(v, V, T);
+        internal static void SampleFor(TexView v, float u, float vv, out float r, out float g, out float b) => Sample(v, u, vv, out r, out g, out b);
 
         private static void RenderDepth(TexView v, float[] V, int[] T)
         {

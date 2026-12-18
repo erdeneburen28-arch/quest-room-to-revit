@@ -58,6 +58,9 @@ namespace RoomToRevit
             PrepareTexture();
         }
 
+        /// <summary>The decoded camera photos (scan axes); freed once the scan layers are built.</summary>
+        public List<TexView> Views;
+
         private void PrepareTexture()
         {
             if (Keyframes.Count == 0) { TextureNote = "No camera photos in this scan (made with an older headset app?)."; return; }
@@ -76,6 +79,7 @@ namespace RoomToRevit
                 }
                 catch (Exception) { failed++; }
             }
+            Views = views; // kept for the wall photo materials (WallPhotos)
             Textured = Texturer.Build(ExportMesh, views, 4096, 8192, RevitMesh);
             if (Textured == null) TextureNote = $"Photo texture skipped ({views.Count} usable photos, {failed} unreadable).";
             else TextureNote = $"Photo texture: {views.Count} photos cover {100.0 * Textured.TexturedTriangles / Math.Max(1, Textured.TotalTriangles):0}% of the mesh.";

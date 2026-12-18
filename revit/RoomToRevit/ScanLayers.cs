@@ -111,6 +111,23 @@ namespace RoomToRevit
             }
             catch (Exception e) { report.Notes.Add("Mesh layer skipped: " + e.Message); }
 
+            // ---- Real photos on the Revit walls, floor and ceiling ----
+            if (!room.IsPointCloudOnly)
+            {
+                try
+                {
+                    double sxy = cal.ScaleXY, sz = cal.ScaleZ;
+                    (float, float, float) ToScan(XYZ p)
+                    {
+                        double x = p.X / FeetPerMetre, y = p.Y / FeetPerMetre, z = (p.Z - z0) / FeetPerMetre;
+                        return ((float)(c.X + (x - c.X) / sxy), (float)(c.Y + (y - c.Y) / sxy), (float)(z / sz));
+                    }
+                    WallPhotos.Apply(doc, scan, ToScan, dir, name, report);
+                }
+                catch (Exception e) { report.Notes.Add("Wall photos skipped: " + e.Message); }
+            }
+            scan.Views = null; // free the decoded photos
+
             try { EnsureLayerViews(doc); }
             catch (Exception e) { report.Notes.Add("Layer views skipped: " + e.Message); }
 
