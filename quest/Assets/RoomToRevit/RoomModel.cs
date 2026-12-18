@@ -142,7 +142,15 @@ namespace RoomToRevit
         public RoomData CopyForSending()
         {
             if (Data == null) return null;
-            var copy = JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data));
+            return KeptOnly(JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data)));
+        }
+
+        /// <summary>A full copy for saving on the headset: grey guesses stay in, still as guesses.</summary>
+        public RoomData CopyAll() => Data == null ? null : JsonUtility.FromJson<RoomData>(JsonUtility.ToJson(Data));
+
+        /// <summary>Drops the grey guesses (they never go to Revit).</summary>
+        public static RoomData KeptOnly(RoomData copy)
+        {
             copy.walls = Array.FindAll(copy.walls ?? new WallData[0], w => !w.suggested);
             var wallIds = new HashSet<string>();
             foreach (var w in copy.walls) wallIds.Add(w.id);

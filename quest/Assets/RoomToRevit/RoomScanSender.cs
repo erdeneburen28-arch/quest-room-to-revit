@@ -106,12 +106,12 @@ namespace RoomToRevit
         /// and camera photos. With kept walls Revit builds the model (and the scan layers if there
         /// are dots); without walls it builds only the scan layers. Null (and a status) if empty.
         /// </summary>
-        private byte[] BuildPayload(out string summary)
+        private byte[] BuildPayload(out string summary, bool keepGuesses = false)
         {
             summary = "";
             var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
             var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
-            RoomData data = model != null ? model.CopyForSending() : null;
+            RoomData data = model == null ? null : keepGuesses ? model.CopyAll() : model.CopyForSending();
             float floorY = model != null && model.Data != null ? model.FloorY : 0f;
             data ??= new RoomData { floorOutline = new Pt2[0], walls = new WallData[0], openings = new OpeningData[0], furniture = new FurnitureData[0] };
             bool hasWalls = data.walls != null && data.walls.Length > 0;
@@ -125,7 +125,12 @@ namespace RoomToRevit
             var photos = new MemoryStream();
             data.scanPoints = scan != null ? scan.WritePoints(points, floorY) : 0;
             data.keyframes = data.scanPoints > 0 ? scan.WritePhotos(photos, floorY) : 0;
-            if (!hasWalls && data.scanPoints == 0)
+            int guesses = 0;
+            foreach (var w in data.walls ?? new WallData[0]) if (w.suggested) guesses++;
+            foreach (var o in data.openings ?? new OpeningData[0]) if (o.suggested) guesses++;
+            foreach (var f in data.furniture ?? new FurnitureData[0]) if (f.suggested) guesses++;
+            bool hasFurniture = data.furniture != null && data.furniture.Length > 0;
+            if (!hasWalls && data.scanPoints == 0 && !(keepGuesses && (guesses > 0 || hasFurniture)))
             {
                 _statusText = model != null && model.SuggestionCount > 0
                     ? "Nothing kept yet: the walls/furniture are grey guesses. Keep them first (SELECTED > Keep)."
@@ -136,7 +141,8 @@ namespace RoomToRevit
             ms.Write(head, 0, head.Length);
             points.Position = 0; points.CopyTo(ms);
             photos.Position = 0; photos.CopyTo(ms);
-            summary = $"{data.walls.Length} walls, {data.openings.Length} doors/windows, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {data.keyframes} photos";
+            summary = $"{data.walls.Length} walls, {data.openings.Length} doors/windows, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {data.keyframes} photos"
+                      + (guesses > 0 ? $" ({guesses} grey guesses saved as guesses)" : "");
             return ms.ToArray();
         }
 
@@ -158,7 +164,7 @@ namespace RoomToRevit
         /// <summary>Files > Save on headset, with the name you typed. Returns the file, or null.</summary>
         public string SaveAs(string name)
         {
-            var payload = BuildPayload(out string summary);
+            var payload = BuildPayload(out string summary, keepGuesses: true);
             if (payload == null) return null;
             try
             {
@@ -218,8 +224,9 @@ namespace RoomToRevit
             }
             else
             {
-                try { payload = File.ReadAllBytes(file); }
+                try { payload = WithoutGuesses(File.ReadAllBytes(file)); }
                 catch (Exception e) { _statusText = "Couldn't read the file: " + e.Message; return; }
+                if (payload == null) { _statusText = "That file only has grey guesses: open it (Open files), Keep what you want, then link."; return; }
                 what = "\"" + Path.GetFileNameWithoutExtension(file) + "\"";
             }
             string pc = TargetPc();
@@ -249,6 +256,25 @@ namespace RoomToRevit
                 catch (Exception e) { _statusText = "Linking failed: " + e.GetBaseException().Message; }
                 finally { _sending = false; }
             });
+        }
+
+        /// <summary>A saved file as Revit should get it: grey guesses left out. Null if nothing is left.</summary>
+        private static byte[] WithoutGuesses(byte[] bytes)
+        {
+            int nl = Array.IndexOf(bytes, (byte)'\n');
+            if (nl < 0) nl = bytes.Length;
+            var data = JsonUtility.FromJson<RoomData>(Encoding.UTF8.GetString(bytes, 0, nl));
+            if (data == null) return bytes;
+            data = RoomModel.KeptOnly(data);
+            bool hasWalls = data.walls != null && data.walls.Length > 0;
+            if (!hasWalls && data.scanPoints == 0) return null;
+            data.mode = hasWalls ? "model" : "pointcloud";
+            byte[] head = Encoding.UTF8.GetBytes(JsonUtility.ToJson(data, false) + "\n");
+            int rest = Math.Max(0, bytes.Length - nl - 1);
+            var outBytes = new byte[head.Length + rest];
+            Buffer.BlockCopy(head, 0, outBytes, 0, head.Length);
+            Buffer.BlockCopy(bytes, nl + 1, outBytes, head.Length, rest);
+            return outBytes;
         }
 
         // Old names, kept for anything still calling them.
@@ -285,7 +311,7 @@ namespace RoomToRevit
             if (data == null) { _statusText = "That file is empty."; yield break; }
             float floorY = data.headsetFloorY;
             var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
-            if (data.walls != null && data.walls.Length > 0) model?.LoadSaved(data, floorY);
+            if ((data.walls?.Length ?? 0) + (data.openings?.Length ?? 0) + (data.furniture?.Length ?? 0) > 0) model?.LoadSaved(data, floorY); // grey guesses come back as guesses
 
             var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
             int photos = 0;
