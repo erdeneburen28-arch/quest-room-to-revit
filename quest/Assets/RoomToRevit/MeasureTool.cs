@@ -2,9 +2,11 @@
 //
 // Three kinds (TYPE row on the menu):
 //   Length - trigger on the first point, trigger on the second: the distance shows on the line.
-//   Area   - trigger on each corner, then on the first corner again to close: m² in the middle.
+//   Area   - trigger on each corner, then on the first corner again to close (snaps within 5 cm):
+//            m² in the middle, filled light cyan (15%).
 //   Volume - like Area for the base, then point at the top (e.g. the ceiling) and pull the
-//            trigger: m³ shows. The shape is drawn as a box-like outline.
+//            trigger: m³ shows. The shape is drawn as an outline with yellow hatched faces (20%).
+// Measurements behind the mesh or the 3D model still show through it, highlighted.
 // Two states (A / B on the right controller, or the menu):
 //   Measuring - make new measurements. Grip = cancel the one you are making.
 //   Editing   - point at a line or an end dot; trigger = select. Hold the trigger on a dot and
@@ -28,6 +30,8 @@ namespace RoomToRevit
 
         static readonly Color LineColor = new Color(1f, 0.85f, 0.2f, 1f);
         static readonly Color SelectedColor = new Color(0.25f, 0.6f, 1f, 1f);
+        static readonly Color AreaFill = new Color(0.2f, 0.85f, 1f, 0.15f);    // area: light cyan, 15%
+        static readonly Color VolumeFill = new Color(1f, 0.85f, 0.2f, 0.20f);  // volume: yellow hatch, 20%
         const float SnapDistance = 0.03f;
         const float CloseDistance = 0.05f;
 
@@ -50,6 +54,7 @@ namespace RoomToRevit
             public readonly List<LineRenderer> Lines = new List<LineRenderer>();
             public readonly List<Transform> Dots = new List<Transform>();
             public TextMesh Label;
+            public MeshFilter Fill;
         }
 
         private readonly List<Item> _items = new List<Item>();
@@ -202,12 +207,12 @@ namespace RoomToRevit
         {
             bool hit = Surface(ray, out Vector3 p);
             bool closing = false;
-            if (hit)
-            {
-                p = Snap(p);
-                if (_draft != null && !_draftHeight && Tool != Kind.Length && _draft.P.Count >= 3 && Vector3.Distance(p, _draft.P[0]) < CloseDistance)
-                { p = _draft.P[0]; closing = true; }
-            }
+            if (hit) p = Snap(p);
+            // Closing an area: within 5 cm of the first corner (measured across the laser, so it
+            // snaps even when the depth reading there is a little off, or misses).
+            if (_draft != null && !_draftHeight && Tool != Kind.Length && _draft.P.Count >= 3
+                && DistanceToRay(ray, _draft.P[0], out float tc) < CloseDistance && tc > 0)
+            { p = _draft.P[0]; closing = true; hit = true; }
             _cursor.gameObject.SetActive(hit);
             if (hit) { _cursor.position = p; _cursor.localScale = Vector3.one * (closing ? 0.024f : 0.012f); }
 
@@ -375,6 +380,147 @@ namespace RoomToRevit
             it.Label.text = text;
             it.Label.color = c;
             it.Label.transform.position = mid + Vector3.up * 0.02f;
+            UpdateFill(it, pts, it == _selected);
+        }
+
+        // ---------- Fills ----------
+
+        private static Material _overlay, _fillMat, _hatchMat;
+
+        /// <summary>Lines, dots and fills: shown through the mesh / 3D model, highlighted, when behind them.</summary>
+        private static Material Overlay()
+        {
+            if (_overlay != null) return _overlay;
+            var sh = Shader.Find("RoomToRevit/MeasureOverlay") ?? Resources.Load<Shader>("MeasureOverlay");
+            _overlay = sh != null ? new Material(sh) : HudMenu.Mat();
+            return _overlay;
+        }
+
+        private static Material FillMat(bool hatch)
+        {
+            if (hatch && _hatchMat != null) return _hatchMat;
+            if (!hatch && _fillMat != null) return _fillMat;
+            var m = new Material(Overlay());
+            if (hatch)
+            {
+                // Diagonal stripes, 5 cm apart (the fill's texture coordinates are in metres x 20).
+                const int n = 32;
+                var tex = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear };
+                var px = new Color32[n * n];
+                for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    int d = (x + y) % n;
+                    float a = d < n / 4 ? 1f : 0.35f;
+                    px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255));
+                }
+                tex.SetPixels32(px); tex.Apply(true);
+                m.mainTexture = tex;
+                _hatchMat = m;
+            }
+            else _fillMat = m;
+            return m;
+        }
+
+        /// <summary>Area: a see-through fill. Volume: hatched see-through faces.</summary>
+        private void UpdateFill(Item it, List<Vector3> pts, bool selected)
+        {
+            bool show = it.K != Kind.Length && pts.Count >= 3;
+            if (!show) { if (it.Fill != null) it.Fill.gameObject.SetActive(false); return; }
+            if (it.Fill == null)
+            {
+                var go = new GameObject("Fill");
+                go.transform.SetParent(it.Root.transform, false);
+                it.Fill = go.AddComponent<MeshFilter>();
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = FillMat(it.K == Kind.Volume);
+                it.Fill.sharedMesh = new Mesh();
+            }
+            it.Fill.gameObject.SetActive(true);
+            Color col = it.K == Kind.Volume ? VolumeFill : AreaFill;
+            if (selected) col = new Color(SelectedColor.r, SelectedColor.g, SelectedColor.b, col.a + 0.05f);
+
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var tris = new List<int>();
+            Vector3 n = Normal(pts);
+            AddPolygon(pts, n, v, uv, tris);
+            bool volume = it.K == Kind.Volume && it.P.Count >= 3 && (it != _draft || _draftHeight) && Mathf.Abs(it.H) > 0.001f;
+            if (volume)
+            {
+                Vector3 up = it.Dir * it.H;
+                var top = new List<Vector3>();
+                foreach (var q in it.P) top.Add(q + up);
+                AddPolygon(top, n, v, uv, tris);
+                for (int i = 0; i < it.P.Count; i++)
+                {
+                    Vector3 a = it.P[i], b = it.P[(i + 1) % it.P.Count];
+                    int o = v.Count;
+                    float len = Vector3.Distance(a, b), h = Mathf.Abs(it.H);
+                    v.Add(a); v.Add(b); v.Add(b + up); v.Add(a + up);
+                    uv.Add(Vector2.zero); uv.Add(new Vector2(len * 20, 0)); uv.Add(new Vector2(len * 20, h * 20)); uv.Add(new Vector2(0, h * 20));
+                    tris.Add(o); tris.Add(o + 1); tris.Add(o + 2); tris.Add(o); tris.Add(o + 2); tris.Add(o + 3);
+                }
+            }
+            var cols = new Color[v.Count];
+            for (int i = 0; i < cols.Length; i++) cols[i] = col;
+            var mesh = it.Fill.sharedMesh;
+            mesh.Clear();
+            mesh.SetVertices(v); mesh.SetUVs(0, uv); mesh.colors = cols; mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+        }
+
+        /// <summary>Adds a flat polygon (any shape, also L-shaped rooms) by cutting off "ears" one by one.</summary>
+        private static void AddPolygon(List<Vector3> pts, Vector3 n, List<Vector3> v, List<Vector2> uv, List<int> tris)
+        {
+            Vector3 ax = (pts[1] - pts[0]).normalized;
+            if (ax.sqrMagnitude < 1e-8f) ax = Vector3.Cross(n, Vector3.up).sqrMagnitude > 1e-4f ? Vector3.Cross(n, Vector3.up).normalized : Vector3.right;
+            Vector3 ay = Vector3.Cross(n, ax).normalized;
+            int o = v.Count;
+            var p2 = new List<Vector2>();
+            foreach (var q in pts)
+            {
+                var d = q - pts[0];
+                var w = new Vector2(Vector3.Dot(d, ax), Vector3.Dot(d, ay));
+                p2.Add(w); v.Add(q); uv.Add(w * 20f);
+            }
+            var idx = new List<int>();
+            for (int i = 0; i < pts.Count; i++) idx.Add(i);
+            float area = 0;
+            for (int i = 0; i < p2.Count; i++) { var a = p2[i]; var b = p2[(i + 1) % p2.Count]; area += a.x * b.y - b.x * a.y; }
+            float sign = area >= 0 ? 1 : -1;
+            int guard = 0;
+            while (idx.Count > 3 && guard++ < 500)
+            {
+                bool cut = false;
+                for (int i = 0; i < idx.Count; i++)
+                {
+                    int i0 = idx[(i + idx.Count - 1) % idx.Count], i1 = idx[i], i2 = idx[(i + 1) % idx.Count];
+                    Vector2 a = p2[i0], b = p2[i1], c = p2[i2];
+                    float cross = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * sign;
+                    if (cross <= 1e-9f) continue; // not a convex corner
+                    bool inside = false;
+                    foreach (int k in idx)
+                    {
+                        if (k == i0 || k == i1 || k == i2) continue;
+                        if (InTriangle(p2[k], a, b, c)) { inside = true; break; }
+                    }
+                    if (inside) continue;
+                    tris.Add(o + i0); tris.Add(o + i1); tris.Add(o + i2);
+                    idx.RemoveAt(i);
+                    cut = true;
+                    break;
+                }
+                if (!cut) break; // odd shape (crossing sides): fill the rest as a fan
+            }
+            for (int i = 1; i + 1 < idx.Count; i++) { tris.Add(o + idx[0]); tris.Add(o + idx[i]); tris.Add(o + idx[i + 1]); }
+        }
+
+        private static bool InTriangle(Vector2 p, Vector2 a, Vector2 b, Vector2 c)
+        {
+            float d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+            float d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+            float d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+            bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+            return !(neg && pos);
         }
 
         private void Select(Item it)
@@ -449,7 +595,7 @@ namespace RoomToRevit
             var lr = go.AddComponent<LineRenderer>();
             lr.positionCount = 2;
             lr.widthMultiplier = 0.004f;
-            lr.material = HudMenu.Mat();
+            lr.sharedMaterial = Overlay();
             lr.startColor = lr.endColor = c;
             return lr;
         }
@@ -460,7 +606,7 @@ namespace RoomToRevit
             Destroy(go.GetComponent<Collider>());
             if (parent != null) go.transform.SetParent(parent, false);
             go.transform.localScale = Vector3.one * size;
-            go.GetComponent<Renderer>().material = new Material(HudMenu.Mat()) { color = c };
+            go.GetComponent<Renderer>().material = new Material(Overlay()) { color = c };
             return go.transform;
         }
 
