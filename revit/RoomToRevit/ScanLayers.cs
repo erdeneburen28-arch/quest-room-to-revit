@@ -73,12 +73,16 @@ namespace RoomToRevit
             }
             catch (Exception e) { report.Notes.Add("Could not save scan files: " + e.Message); }
 
+            // The photo-textured mesh as a family (made before the transaction: it opens its own family file).
+            string rfa = scan.Textured != null ? TexturedFamily.MakeFamily(doc, scan, Xf, dir, name, report) : null;
+
             Level level = RoomBuilder.PickLevel(doc);
             double z0 = level.Elevation;
 
             using var tx = new Transaction(doc, "Room to Revit: scan layers");
             tx.Start();
             RemovePrevious(doc);
+            TexturedFamily.RemovePrevious(doc);
 
             // ---- Point cloud layer ----
             try
@@ -102,7 +106,11 @@ namespace RoomToRevit
             try
             {
                 var m = scan.RevitMesh;
-                if (m != null && m.TriangleCount > 0)
+                if (rfa != null && TexturedFamily.Place(doc, rfa, TexturedFamily.FamilyPrefix + stamp, level, report))
+                {
+                    // The textured family is the mesh layer; the coloured mesh would only sit on top of it.
+                }
+                else if (m != null && m.TriangleCount > 0)
                 {
                     int faces = BuildMesh(doc, m, Xf, z0);
                     report.Notes.Add($"Mesh layer: {faces:N0} triangles ({m.VoxelSize * 100:0} cm detail). Full detail is in the OBJ file.");

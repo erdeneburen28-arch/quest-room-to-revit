@@ -38,7 +38,7 @@ namespace RoomToRevit
         /// expected next to them as textureFile. Y-up like WriteObj.
         /// </summary>
         public static void WriteTexturedObj(string objPath, ScanMesh m, TexturedMesh tm, string textureFile,
-            Func<float, float, float, (float, float, float)> xf)
+            Func<float, float, float, (float, float, float)> xf, bool zUp = false)
         {
             var ci = CultureInfo.InvariantCulture;
             string mtlPath = Path.ChangeExtension(objPath, ".mtl");
@@ -47,13 +47,15 @@ namespace RoomToRevit
                 new UTF8Encoding(false));
 
             using var w = new StreamWriter(objPath, false, new UTF8Encoding(false));
-            w.WriteLine("# Room to Revit walk-around scan with photo texture (metres, Y up).");
+            w.WriteLine(zUp ? "# Room to Revit walk-around scan with photo texture (metres, Revit axes, Z up)."
+                            : "# Room to Revit walk-around scan with photo texture (metres, Y up).");
             w.WriteLine("mtllib " + Path.GetFileName(mtlPath));
             for (int i = 0; i < m.VertexCount; i++)
             {
                 var (x, y, z) = xf(m.V[3 * i], m.V[3 * i + 1], m.V[3 * i + 2]);
                 w.Write("v ");
                 w.Write(x.ToString("0.####", ci)); w.Write(' ');
+                if (zUp) { w.Write(y.ToString("0.####", ci)); w.Write(' '); w.WriteLine(z.ToString("0.####", ci)); continue; }
                 w.Write(z.ToString("0.####", ci)); w.Write(' ');
                 w.WriteLine((-y).ToString("0.####", ci));
             }
