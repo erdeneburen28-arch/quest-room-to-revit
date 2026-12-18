@@ -573,6 +573,18 @@ namespace RoomToRevit
             int k = _pickStart + row;
             string file = _pickForLink && k == 0 ? null : _pickFiles[k - (_pickForLink ? 1 : 0)].Path;
             ShowFilesPage(_filesMain);
+            int guesses = _model2 != null ? _model2.SuggestionCount : 0;
+            if (_pickForLink && file == null && guesses > 0)
+            {
+                // Grey guesses never go to Revit: without this the room arrives with 0 walls.
+                Confirm($"{guesses} item(s) are still grey guesses,\nso Revit would not build them.\nKeep them all and link?", "Keep all & link", () =>
+                {
+                    _model2.KeepAll();
+                    _sender?.LinkToRevit(null);
+                    ShowFiles(true);
+                });
+                return;
+            }
             if (_pickForLink) _sender?.LinkToRevit(file);
             else _sender?.OpenFile(file);
         }

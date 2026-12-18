@@ -142,7 +142,8 @@ namespace RoomToRevit
             points.Position = 0; points.CopyTo(ms);
             photos.Position = 0; photos.CopyTo(ms);
             summary = $"{data.walls.Length} walls, {data.openings.Length} doors/windows, {data.furniture?.Length ?? 0} furniture, {data.scanPoints:N0} dots, {data.keyframes} photos"
-                      + (guesses > 0 ? $" ({guesses} grey guesses saved as guesses)" : "");
+                      + (guesses > 0 ? $" ({guesses} grey guesses saved as guesses)" : "")
+                      + (!keepGuesses && model != null && model.SuggestionCount > 0 ? $" - {model.SuggestionCount} grey guesses NOT sent: Keep them first" : "");
             return ms.ToArray();
         }
 
