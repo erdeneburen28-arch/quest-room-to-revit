@@ -94,7 +94,7 @@ namespace RoomToRevit
                         if (_model == null) _model = FindFirstObjectByType<RoomModel>();
                         var model = _model;
                         string h = _editor != null ? _editor.Hover : null;
-                        if (h != null && model != null && model.Furniture(h) != null) { aOn = Blue; bOn = Red; }
+                        if (h != null && model != null && (model.Furniture(h) != null || model.Wall(h) != null || model.Opening(h) != null)) { aOn = Blue; bOn = Red; }
                         break;
                     }
                     bool shape = _objEdit != null && _objEdit.On;

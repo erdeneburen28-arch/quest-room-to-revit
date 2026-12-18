@@ -834,10 +834,13 @@ namespace RoomToRevit
                     if (_builder != null && _builder.Active) break;
                     if (AiTab)
                     {
-                        // A keeps / B deletes the AI guess (or furniture) under the laser.
+                        // A keeps / B deletes whatever is under the laser: AI guesses, furniture, walls, doors, windows.
                         string id = _editor != null ? _editor.Hover ?? _editor.Selected : null;
-                        if (id == null || _model2?.Furniture(id) == null) break;
-                        if (a) _ai?.Keep(id); else { if (_editor.Selected == id) _editor.Deselect(); _model2.Delete(id); }
+                        if (id == null || _model2 == null) break;
+                        bool furniture = _model2.Furniture(id) != null;
+                        if (!furniture && _model2.Wall(id) == null && _model2.Opening(id) == null) break;
+                        if (a) { if (furniture) _ai?.Keep(id); else _model2.Keep(id); }
+                        else { if (_editor.Selected == id) _editor.Deselect(); _model2.Delete(id); }
                         XrPointer.Buzz(0.3f);
                         break;
                     }
@@ -1127,7 +1130,7 @@ namespace RoomToRevit
             var lines = _ai.FoundLines(_aiRows.Length);
             for (int i = 0; i < _aiRows.Length; i++) _aiRows[i].text = i < lines.Count ? lines[i] : (i == 0 ? "Nothing yet: look slowly around the room." : "");
             if (_aiInfo != null)
-                _aiInfo.text = Wrap("Point the laser at a glowing guess: A = Keep (goes to Revit), B = Delete. "
+                _aiInfo.text = Wrap("Point the laser at a guess, wall, door, window or furniture: A = Keep (goes to Revit), B = Delete. "
                                     + "Trigger selects it as usual; grip moves it, stick resizes it. Blue labels (doors, sockets...) are not sent to Revit.", 85);
         }
 
