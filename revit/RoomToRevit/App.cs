@@ -58,6 +58,7 @@ namespace RoomToRevit
                 FurnitureBuilder.Build(doc, room, Calibration, report);
             }
             if (room.Scan != null) ScanLayers.Build(doc, room, Calibration, report);
+            MeasureBuilder.Build(doc, room, Calibration, report);
             return report;
         }
 

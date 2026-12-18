@@ -55,3 +55,16 @@ links to; keep it next to the project).
 - Revit replies `OK ...` or `ERR <reason>`.
 
 Example: `samples/sample-room.json`.
+
+## measurements (optional)
+
+Array of measurements from the headset's Measure mode, Revit axes, metres from the floor:
+
+- `kind`: `"length"`, `"area"` or `"volume"`
+- `points`: length = 2 ends; area / volume = the base corners in order
+- `up`: volume only, unit vector of the height direction
+- `height`: volume only, height along `up` (may be negative)
+- `label`: the value as shown in the headset
+
+Revit draws lengths as model lines (line style "Room2Revit measure"), areas as outline + a see-through
+yellowish hatched face, volumes as a see-through bluish hatched solid (Generic Models named with the value).

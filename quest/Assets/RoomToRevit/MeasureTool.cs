@@ -691,6 +691,47 @@ namespace RoomToRevit
             if (_draft != null) Face(_draft.Label);
         }
 
+        // ---------- Sending / saving ----------
+
+        /// <summary>All finished measurements in Revit axes (metres, from the floor), for Link / Export / Save.</summary>
+        public MeasureData[] ExportAll(float floorY)
+        {
+            var list = new List<MeasureData>();
+            foreach (var it in _items)
+            {
+                var m = new MeasureData
+                {
+                    kind = it.K == Kind.Length ? "length" : it.K == Kind.Area ? "area" : "volume",
+                    points = new Pt3[it.P.Count],
+                    up = new Pt3(it.Dir.x, it.Dir.z, it.Dir.y),
+                    height = it.H,
+                    label = Value(it),
+                };
+                for (int i = 0; i < it.P.Count; i++) m.points[i] = RoomModel.ToRevit(it.P[i], floorY);
+                list.Add(m);
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>Puts saved measurements back (Open files). Replaces the current ones.</summary>
+        public void ImportAll(MeasureData[] all, float floorY)
+        {
+            if (all == null || all.Length == 0) return;
+            if (_root == null) return;
+            ClearAll();
+            foreach (var m in all)
+            {
+                if (m?.points == null || m.points.Length < 2) continue;
+                var k = m.kind == "area" ? Kind.Area : m.kind == "volume" ? Kind.Volume : Kind.Length;
+                var it = NewItem(k);
+                foreach (var p in m.points) it.P.Add(new Vector3(p.x, p.z + floorY, p.y));
+                if (m.up != null) it.Dir = new Vector3(m.up.x, m.up.z, m.up.y);
+                it.H = m.height;
+                _items.Add(it);
+                Refresh(it);
+            }
+        }
+
         // ---------- Screenshot ----------
 
         private AudioSource _shutterSrc;

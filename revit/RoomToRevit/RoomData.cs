@@ -40,6 +40,16 @@ namespace RoomToRevit
         public double angle;    // degrees, direction of the width side, counter-clockwise from +x
     }
 
+    /// <summary>A measurement from the headset's Measure mode.</summary>
+    public class MeasureData
+    {
+        public string kind;     // "length", "area" or "volume"
+        public Pt3[] points;    // length: 2 ends; area / volume: base corners
+        public Pt3 up;          // volume: height direction (unit)
+        public double height;   // volume: height along up (may be negative)
+        public string label;    // value as shown in the headset
+    }
+
     public class RoomData
     {
         /// <summary>"model" = build walls, doors, windows, furniture; "pointcloud" = only the scan layers.
@@ -57,6 +67,8 @@ namespace RoomToRevit
         public int scanPoints;
         /// <summary>Number of camera photos sent after the scan points (for the photo texture).</summary>
         public int keyframes;
+        /// <summary>Measurements from the headset (lines, hatched areas, see-through volumes).</summary>
+        public MeasureData[] measurements;
 
         /// <summary>Walk-around scan points, if the message carried any. Not part of the JSON.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
@@ -82,6 +94,7 @@ namespace RoomToRevit
             room.walls ??= new WallData[0];
             room.openings ??= new OpeningData[0];
             room.furniture ??= new FurnitureData[0];
+            room.measurements ??= new MeasureData[0];
             return room;
         }
 

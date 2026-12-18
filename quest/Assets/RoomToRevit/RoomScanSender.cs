@@ -121,6 +121,7 @@ namespace RoomToRevit
             data.device = SystemInfo.deviceModel;
             data.mode = hasWalls ? "model" : "pointcloud";
             data.headsetFloorY = floorY;
+            data.measurements = FindFirstObjectByType<MeasureTool>()?.ExportAll(floorY) ?? new MeasureData[0];
 
             using var ms = new MemoryStream();
             var points = new MemoryStream();
@@ -317,6 +318,7 @@ namespace RoomToRevit
             float floorY = data.headsetFloorY;
             var model = _model != null ? _model : (_model = FindFirstObjectByType<RoomModel>());
             if ((data.walls?.Length ?? 0) + (data.openings?.Length ?? 0) + (data.furniture?.Length ?? 0) > 0) model?.LoadSaved(data, floorY); // grey guesses come back as guesses
+            FindFirstObjectByType<MeasureTool>()?.ImportAll(data.measurements, floorY);
 
             var scan = _scan != null ? _scan : (_scan = FindFirstObjectByType<ScanCapture>());
             int photos = 0;

@@ -61,6 +61,17 @@ namespace RoomToRevit
         public bool suggested; // found by the AI and not confirmed yet: stays on the headset, not sent to Revit
     }
 
+    /// <summary>A measurement from Measure mode (Revit axes, metres): drawn in Revit as lines, a hatched area or a see-through solid.</summary>
+    [Serializable]
+    public class MeasureData
+    {
+        public string kind;    // "length", "area" or "volume"
+        public Pt3[] points;   // length: 2 ends; area / volume: the corners of the base
+        public Pt3 up;         // volume: which way the height goes (unit vector)
+        public float height;   // volume: height along "up" (can be negative)
+        public string label;   // the value as shown in the headset, e.g. "2.45 m"
+    }
+
     [Serializable]
     public class RoomData
     {
@@ -77,6 +88,7 @@ namespace RoomToRevit
         // Number of scan points that follow the JSON line as binary data (see docs/room-format.md).
         public int scanPoints;
         public int keyframes; // camera photos after the scan points
-        public float headsetFloorY; // headset only: floor height in the headset's own space (for loading a saved file back)
+        public float headsetFloorY;
+        public MeasureData[] measurements; // from Measure mode (may be empty) // headset only: floor height in the headset's own space (for loading a saved file back)
     }
 }
