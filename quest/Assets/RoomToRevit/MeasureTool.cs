@@ -265,10 +265,11 @@ namespace RoomToRevit
 
         private void Finish()
         {
-            _items.Add(_draft);
-            Refresh(_draft);
-            _draft = null;
+            var done = _draft;
+            _draft = null;          // no longer "being made": the closing side is drawn
             _draftHeight = false;
+            _items.Add(done);
+            Refresh(done);
         }
 
         // ---------- Values ----------
@@ -538,13 +539,24 @@ namespace RoomToRevit
                 Graphics.Blit(bg, rt);
                 cam.targetTexture = rt;
                 // Leave the menu, laser and tags out of the picture.
-                foreach (var name in new[] { "Room2Revit Menu", "Room2Revit Laser", "Controller tags" })
+                // The photo shows the real room: leave out the mesh and dot layers too.
+                foreach (var name in new[] { "Room2Revit Menu", "Room2Revit Laser", "Controller tags", "Layer: Mesh", "Scan Preview", "Scanner square", "Scanner centre" })
                 {
                     var g = GameObject.Find(name);
                     if (g != null && g.activeSelf) { g.SetActive(false); hidden.Add(g); }
                 }
                 if (_cursor != null && _cursor.gameObject.activeSelf) { _cursor.gameObject.SetActive(false); hidden.Add(_cursor.gameObject); }
-                cam.Render();
+                // Bigger numbers and thicker lines for the photo (they are sized for your eyes in the headset).
+                var sizes = new List<(TextMesh, float)>();
+                var widths = new List<(LineRenderer, float)>();
+                foreach (var t in _root.GetComponentsInChildren<TextMesh>()) { sizes.Add((t, t.characterSize)); t.characterSize *= 2.5f; }
+                foreach (var l in _root.GetComponentsInChildren<LineRenderer>()) { widths.Add((l, l.widthMultiplier)); l.widthMultiplier *= 2f; }
+                try { cam.Render(); }
+                finally
+                {
+                    foreach (var (t, sz) in sizes) t.characterSize = sz;
+                    foreach (var (l, wd) in widths) l.widthMultiplier = wd;
+                }
 
                 var prev = RenderTexture.active;
                 RenderTexture.active = rt;
