@@ -78,3 +78,26 @@ scissors
 teddy bear
 hair drier
 toothbrush
+door
+window
+socket
+light switch
+radiator
+cabinet
+wardrobe
+drawers
+shelf
+desk
+bathtub
+shower
+mirror
+lamp
+ceiling fan
+washing machine
+dishwasher
+stove
+fireplace
+stairs
+curtain
+blind
+countertop
