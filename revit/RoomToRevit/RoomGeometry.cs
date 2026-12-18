@@ -37,6 +37,7 @@ namespace RoomToRevit
         public V2 Inward;     // unit vector into the room
         public double BaseZ;
         public double Height;
+        public double Thickness;  // metres; 0 = default wall type
         public double Length => Start.DistanceTo(End);
         public V2 Dir => (End - Start).Normalized();
     }
@@ -59,6 +60,15 @@ namespace RoomToRevit
         public List<PlannedOpening> Openings = new List<PlannedOpening>();
         public List<V2> FloorOutline = new List<V2>();
         public double CeilingHeight;
+        public List<PlannedLevel> Levels = new List<PlannedLevel>();
+    }
+
+    /// <summary>A raised / lowered floor part or a dropped / raised ceiling part.</summary>
+    public class PlannedLevel
+    {
+        public bool IsCeiling;
+        public List<V2> Outline = new List<V2>();
+        public double Z;
     }
 
     public static class RoomGeometry
@@ -85,6 +95,7 @@ namespace RoomToRevit
                     End = S(P(w.end)),
                     BaseZ = w.baseZ * cal.ScaleZ,
                     Height = w.height * cal.ScaleZ,
+                    Thickness = w.thickness > 0.01 ? w.thickness : 0,
                 };
                 if (pw.Length < 0.05) continue;
                 plan.Walls.Add(pw);
@@ -121,6 +132,13 @@ namespace RoomToRevit
                 plan.FloorOutline = corners.OrderBy(p => Math.Atan2(p.Y - centre.Y, p.X - centre.X)).ToList();
             }
             plan.CeilingHeight = room.ceilingHeight * cal.ScaleZ;
+            foreach (var a in room.levelAreas ?? new LevelAreaData[0])
+            {
+                if (a?.points == null || a.points.Length < 3) continue;
+                var lv = new PlannedLevel { IsCeiling = a.kind == "ceiling", Z = a.z * cal.ScaleZ };
+                foreach (var p in a.points) if (p != null) lv.Outline.Add(S(P(p)));
+                if (lv.Outline.Count >= 3) plan.Levels.Add(lv);
+            }
 
             foreach (var o in room.openings)
             {

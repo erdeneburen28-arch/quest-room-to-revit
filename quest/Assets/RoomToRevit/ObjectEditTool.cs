@@ -24,7 +24,12 @@ namespace RoomToRevit
     {
         public bool On { get; private set; }
 
-        private enum Kind { None, Corner, Edge, Face }
+        /// <summary>Edit tab tools (picked on the A tool wheel): what the trigger grabs.</summary>
+        public enum Tool { Move, PushPull, Edge, Corner }
+        public Tool Current { get; set; } = Tool.PushPull;
+        public static readonly string[] ToolNames = { "Move", "Push / pull", "Move edge", "Move corner" };
+
+        private enum Kind { None, Corner, Edge, Face, Move }
 
         private struct Feature
         {
@@ -93,14 +98,14 @@ namespace RoomToRevit
 
         public void Off() { if (On) Toggle(); }
 
-        public bool CanUndo => _undo != null;
+        /// <summary>The element under the laser (for B = delete in the Edit tab).</summary>
+        public string HoverId => _hoverId;
+        public bool Dragging => _dragging;
+        public bool CanUndo => _model != null && _model.CanUndo;
+        public bool CanRedo => _model != null && _model.CanRedo;
 
-        public void Undo()
-        {
-            if (_undo == null) return;
-            _model.SetDataJson(_undo);
-            _undo = null;
-        }
+        public void Undo() { if (!_dragging) _model?.Undo(); }
+        public void Redo() { if (!_dragging) _model?.Redo(); }
 
         private void HideAll()
         {
@@ -140,7 +145,7 @@ namespace RoomToRevit
             if (id == null) { HideAll(); _hoverId = null; return null; }
 
             var t = _editor.ItemTransform(id);
-            var f = FeatureAt(t, hit.point, hit.distance, id);
+            var f = Current == Tool.Move ? new Feature { Kind = Kind.Move } : FeatureAt(t, hit.point, hit.distance, id);
             if (id != _hoverId || !f.Same(_hover)) { _hoverId = id; _hover = f; _hoverTime = Time.time; }
             bool held = Time.time - _hoverTime >= 0.5f;
             Show(t, f, held);
@@ -167,6 +172,25 @@ namespace RoomToRevit
             var sign = new Vector3Int(l.x >= 0 ? 1 : -1, l.y >= 0 ? 1 : -1, l.z >= 0 ? 1 : -1);
             // Doors/windows: only their outline on the wall matters (x and y).
             if (opening) near.z = 0;
+
+            // The tool picked on the wheel decides what the laser grabs.
+            if (Current == Tool.Corner)
+                return new Feature { Kind = Kind.Corner, S = opening ? new Vector3Int(sign.x, sign.y, 0) : sign };
+            if (Current == Tool.Edge && !opening)
+            {
+                int ea = 0; float bestSum = float.MaxValue;
+                for (int a = 0; a < 3; a++) { float sum = near[(a + 1) % 3] + near[(a + 2) % 3]; if (sum < bestSum) { bestSum = sum; ea = a; } }
+                var es = sign; es[ea] = 0;
+                return new Feature { Kind = Kind.Edge, Axis = ea, S = es };
+            }
+            if (Current == Tool.PushPull || Current == Tool.Edge)
+            {
+                int fa = 0;
+                for (int a = 1; a < 3; a++) if (near[a] < near[fa]) fa = a;
+                if (opening && fa == 2) fa = near.x < near.y ? 0 : 1;
+                var ffs = Vector3Int.zero; ffs[fa] = sign[fa];
+                return new Feature { Kind = Kind.Face, Axis = fa, S = ffs };
+            }
 
             if (!opening && near.x < cornerR && near.y < cornerR && near.z < cornerR)
                 return new Feature { Kind = Kind.Corner, S = sign };
@@ -236,6 +260,17 @@ namespace RoomToRevit
                     _faceLine.SetPositions(pts);
                     break;
                 }
+                case Kind.Move:
+                {
+                    // Move tool: outline the bottom of the whole element.
+                    var pts = new Vector3[4];
+                    for (int i = 0; i < 4; i++)
+                        pts[i] = W(new Vector3(half.x * (i == 0 || i == 3 ? -1 : 1), -half.y, half.z * (i < 2 ? -1 : 1)) * 1.001f);
+                    _faceLine.widthMultiplier = held ? 0.02f : 0.01f;
+                    _faceLine.positionCount = 4;
+                    _faceLine.SetPositions(pts);
+                    break;
+                }
             }
         }
 
@@ -244,6 +279,7 @@ namespace RoomToRevit
         private void StartDrag(string id, Transform t, Feature f, Vector3 point, float dist)
         {
             _undo = _model.DataJson();
+            _model.Remember();
             _dragging = true;
             _dragId = id; _drag = f;
             _c0 = t.position; _r0 = t.rotation; _size0 = t.localScale;
@@ -263,6 +299,19 @@ namespace RoomToRevit
 
             switch (_drag.Kind)
             {
+                case Kind.Move:
+                {
+                    // The whole element follows the laser point: across the floor (furniture, walls), along its wall (doors, windows).
+                    Vector3 m = p - _p0;
+                    if (isOpening) { Vector3 right = _r0 * Vector3.right; m = right * Vector3.Dot(m, right) + Vector3.up * m.y; }
+                    else m.y = 0;
+                    m = new Vector3(Mathf.Round(m.x * 100f) / 100f, Mathf.Round(m.y * 100f) / 100f, Mathf.Round(m.z * 100f) / 100f);
+                    if (isWall) { MoveWall(_dragId, m); ShowReadout(p, $"Moved {m.magnitude * 100:0} cm"); return; }
+                    c = _c0 + m;
+                    Apply(c, r, size);
+                    ShowReadout(p, $"Moved {m.magnitude * 100:0} cm");
+                    return;
+                }
                 case Kind.Face:
                 {
                     int a = _drag.Axis; float s = _drag.S[a];

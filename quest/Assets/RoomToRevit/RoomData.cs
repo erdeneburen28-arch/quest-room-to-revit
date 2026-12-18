@@ -34,6 +34,7 @@ namespace RoomToRevit
         public float baseZ;
         public float height;
         public bool suggested; // built automatically and not kept yet: stays on the headset
+        public float thickness; // metres; 0 = Revit's default wall type
     }
 
     [Serializable]
@@ -59,6 +60,15 @@ namespace RoomToRevit
         public float height;
         public float angle;    // degrees, direction of the width side, counter-clockwise from Revit +x
         public bool suggested; // found by the AI and not confirmed yet: stays on the headset, not sent to Revit
+    }
+
+    /// <summary>A raised or lowered part of the floor or ceiling (Tap walls > Levels).</summary>
+    [Serializable]
+    public class LevelAreaData
+    {
+        public string kind;    // "floor" or "ceiling"
+        public Pt2[] points;   // outline, Revit x/y
+        public float z;        // height of that part above the scanned floor
     }
 
     /// <summary>A measurement from Measure mode (Revit axes, metres): drawn in Revit as lines, a hatched area or a see-through solid.</summary>
@@ -88,7 +98,8 @@ namespace RoomToRevit
         // Number of scan points that follow the JSON line as binary data (see docs/room-format.md).
         public int scanPoints;
         public int keyframes; // camera photos after the scan points
-        public float headsetFloorY;
-        public MeasureData[] measurements; // from Measure mode (may be empty) // headset only: floor height in the headset's own space (for loading a saved file back)
+        public float headsetFloorY; // headset only: floor height in the headset's own space (for loading a saved file back)
+        public MeasureData[] measurements; // from Measure mode (may be empty)
+        public LevelAreaData[] levelAreas; // stepped floor / ceiling parts (may be empty)
     }
 }

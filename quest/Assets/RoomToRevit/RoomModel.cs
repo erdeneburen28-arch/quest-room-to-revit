@@ -73,6 +73,53 @@ namespace RoomToRevit
         /// <summary>The whole model as text (for undo).</summary>
         public string DataJson() => Data == null ? null : JsonUtility.ToJson(Data);
 
+        // ---------- Undo / redo (3D modeling: Edit tab stick left / right, Y) ----------
+
+        private readonly List<string> _undo = new List<string>(), _redo = new List<string>();
+        public bool CanUndo => _undo.Count > 0;
+        public bool CanRedo => _redo.Count > 0;
+
+        /// <summary>Call just before a change, so it can be undone.</summary>
+        public void Remember()
+        {
+            EnsureData();
+            _undo.Add(DataJson());
+            if (_undo.Count > 50) _undo.RemoveAt(0);
+            _redo.Clear();
+        }
+
+        public bool Undo()
+        {
+            if (_undo.Count == 0) return false;
+            _redo.Add(DataJson());
+            string j = _undo[_undo.Count - 1]; _undo.RemoveAt(_undo.Count - 1);
+            SetDataJson(j);
+            return true;
+        }
+
+        public bool Redo()
+        {
+            if (_redo.Count == 0) return false;
+            _undo.Add(DataJson());
+            string j = _redo[_redo.Count - 1]; _redo.RemoveAt(_redo.Count - 1);
+            SetDataJson(j);
+            return true;
+        }
+
+        /// <summary>Adds a raised / lowered floor or ceiling area (Tap walls with Levels).</summary>
+        public void AddLevelArea(string kind, List<Vector3> corners)
+        {
+            EnsureData();
+            if (corners == null || corners.Count < 3) return;
+            Remember();
+            float y = 0; foreach (var c in corners) y += c.y; y /= corners.Count;
+            var pts = new Pt2[corners.Count];
+            for (int i = 0; i < corners.Count; i++) pts[i] = ToRevit2(corners[i]);
+            var a = new LevelAreaData { kind = kind, points = pts, z = y - FloorY };
+            Data.levelAreas = new List<LevelAreaData>(Data.levelAreas ?? new LevelAreaData[0]) { a }.ToArray();
+            MarkEdited(true);
+        }
+
         public void SetDataJson(string json)
         {
             if (string.IsNullOrEmpty(json)) return;
@@ -210,6 +257,7 @@ namespace RoomToRevit
         public void Delete(string id)
         {
             if (Data == null) return;
+            Remember();
             bool wall = Wall(id) != null;
             var gone = Furniture(id);
             if (gone != null && gone.suggested) _rejected.Add(gone);
@@ -254,6 +302,7 @@ namespace RoomToRevit
         {
             EnsureData();
             if (basePts == null || basePts.Count < 3 || Mathf.Abs(height) < 0.01f) return null;
+            Remember();
             var all = new List<Vector3>(basePts);
             foreach (var b in basePts) all.Add(b + up * height);
             float bottom = float.MaxValue, top = float.MinValue;

@@ -12,7 +12,7 @@ The headset sends one JSON message per scan, and also saves it as
 | --- | --- |
 | `ceilingHeight` | Floor to ceiling |
 | `floorOutline[]` | Floor polygon, `{x, y}` points in order |
-| `walls[]` | `id`, `start`/`end` (bottom edge of the **interior** face), `normal` (points into the room), `baseZ`, `height` |
+| `walls[]` | `id`, `start`/`end` (bottom edge of the **interior** face), `normal` (points into the room), `baseZ`, `height`, `thickness` (optional, metres; 0 = Revit's default wall type) |
 | `openings[]` | `id`, `kind` (`door`/`window`), `wallId` (host wall, may be empty), `center {x,y,z}`, `width`, `height` |
 
 | `mode` | `model` (Revit builds walls, doors, windows, furniture) or `pointcloud` (Revit only adds the scan layers and leaves the model alone). Missing = build everything that came |
@@ -68,3 +68,13 @@ Array of measurements from the headset's Measure mode, Revit axes, metres from t
 
 Revit draws lengths as model lines (line style "Room2Revit measure"), areas as outline + a see-through
 yellowish hatched face, volumes as a see-through bluish hatched solid (Generic Models named with the value).
+
+## levelAreas (optional)
+
+Raised or lowered parts of the floor and dropped or raised parts of the ceiling (Tap walls > Levels):
+
+- `kind`: `floor` or `ceiling`
+- `points`: outline `{x,y}`, at least 3
+- `z`: height of that part above the scanned floor (metres)
+
+Revit makes an extra floor with that height offset, or an extra ceiling at that height.

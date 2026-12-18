@@ -31,6 +31,7 @@ namespace RoomToRevit
         {
             ["Point cloud spray meshing"] = "\ue3ea\ue1b3",   // grain + ray gun
             ["AI scan + add dots"] = "\uf06c\ue3ea",          // smart_toy + grain
+            ["Add dots + auto scan"] = "\uf04e\ue3ea",        // radar + grain
         };
 
         /// <summary>Button name -> icon.</summary>
@@ -93,6 +94,20 @@ namespace RoomToRevit
             ["Open files"] = '\ue2c7',      // folder
             ["Voice typing"] = '\ue029',    // mic
             ["Draw box"] = '\ue146',        // add_box
+            // 3D modeling tabs (Manual | Auto | Edit)
+            ["Manual"] = '\ue913',          // touch_app
+            ["Auto"] = '\ue663',            // auto_fix_high
+            ["Quick (1 tap)"] = '\ue913',
+            ["Corners (3-4)"] = '\ue837',   // radio_button_checked
+            ["Next"] = Next,
+            ["Start over"] = '\uf053',      // restart_alt
+            ["Auto scan (dots I have)"] = '\uf04e', // radar
+            ["Keep all"] = KeepAll,
+            ["Move"] = '\ue89f',            // open_with
+            ["Push / pull"] = '\ue5d7',     // unfold_more
+            ["Move edge"] = '\ue922',       // timeline
+            ["Move corner"] = '\ue837',
+            ["Redo"] = '\ue15a',
             ["Quit app"] = '\ue8ac',        // power_settings_new
             ["Save on headset"] = '\ue161', // save
             ["Export files"] = '\ue2c4',    // file_download

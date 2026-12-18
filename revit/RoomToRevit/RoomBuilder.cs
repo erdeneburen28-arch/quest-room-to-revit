@@ -58,19 +58,22 @@ namespace RoomToRevit
             // ---- Walls ----
             ElementId wallTypeId = DefaultType(doc, ElementTypeGroup.WallType, typeof(WallType));
             var wallType = doc.GetElement(wallTypeId) as WallType;
-            double halfWidthM = wallType != null ? wallType.Width / FeetPerMetre / 2 : 0.1;
+            double defaultHalfM = wallType != null ? wallType.Width / FeetPerMetre / 2 : 0.1;
+            double Half(PlannedWall w) => w.Thickness > 0 ? w.Thickness / 2 : defaultHalfM;
 
             // Interior face -> wall centreline (push half the wall thickness outwards), then re-join corners.
             var centre = plan.Walls.Select(w => new PlannedWall
             {
                 Id = w.Id,
-                Start = w.Start - w.Inward * halfWidthM,
-                End = w.End - w.Inward * halfWidthM,
+                Start = w.Start - w.Inward * Half(w),
+                End = w.End - w.Inward * Half(w),
                 Inward = w.Inward,
                 BaseZ = w.BaseZ,
                 Height = w.Height,
+                Thickness = w.Thickness,
             }).ToList();
-            RoomGeometry.CleanCorners(centre, RoomGeometry.CornerSearch + halfWidthM * 2);
+            double maxHalf = centre.Count > 0 ? centre.Max(w => Half(w)) : defaultHalfM;
+            RoomGeometry.CleanCorners(centre, RoomGeometry.CornerSearch + maxHalf * 2);
 
             var walls = new Dictionary<string, Wall>();
             var wallLines = new Dictionary<string, PlannedWall>();
@@ -87,7 +90,8 @@ namespace RoomToRevit
                     if (left.Dot(w.Inward) > 0) { var t = a; a = b; b = t; }
                     var line = Line.CreateBound(Xyz(a, levelZ), Xyz(b, levelZ));
                     double height = Ft(Math.Max(w.Height, plan.CeilingHeight > 0.5 ? plan.CeilingHeight : 0.5));
-                    var wall = Wall.Create(doc, line, wallTypeId, level.Id, height, Ft(w.BaseZ), false, false);
+                    ElementId typeId = w.Thickness > 0 ? WallTypeFor(doc, wallType, w.Thickness, report) ?? wallTypeId : wallTypeId;
+                    var wall = Wall.Create(doc, line, typeId, level.Id, height, Ft(w.BaseZ), false, false);
                     Mark(wall);
                     walls[w.Id] = wall;
                     wallLines[w.Id] = w;
@@ -124,6 +128,33 @@ namespace RoomToRevit
                     }
                     catch (Exception e) { report.Notes.Add("Ceiling skipped: " + e.Message); }
                 }
+            }
+
+            // ---- Raised / lowered floor parts, dropped / raised ceiling parts ----
+            foreach (var lv in plan.Levels)
+            {
+                var lvLoop = MakeLoop(lv.Outline, levelZ, report);
+                if (lvLoop == null) continue;
+                try
+                {
+                    if (lv.IsCeiling)
+                    {
+                        var c = Ceiling.Create(doc, new List<CurveLoop> { lvLoop },
+                            DefaultType(doc, ElementTypeGroup.CeilingType, typeof(CeilingType)), level.Id);
+                        c.get_Parameter(BuiltInParameter.CEILING_HEIGHTABOVELEVEL_PARAM)?.Set(Ft(lv.Z));
+                        Mark(c);
+                        report.Ceilings++;
+                    }
+                    else
+                    {
+                        var f = Floor.Create(doc, new List<CurveLoop> { lvLoop },
+                            DefaultType(doc, ElementTypeGroup.FloorType, typeof(FloorType)), level.Id);
+                        f.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM)?.Set(Ft(lv.Z));
+                        Mark(f);
+                        report.Floors++;
+                    }
+                }
+                catch (Exception e) { report.Notes.Add((lv.IsCeiling ? "Ceiling" : "Floor") + " part skipped: " + e.Message); }
             }
 
             // ---- Doors and windows ----
@@ -309,6 +340,38 @@ namespace RoomToRevit
                 .OrderBy(x => Math.Abs(x.Elevation)).ToList();
             if (levels.Count > 0) return levels[0];
             return Level.Create(doc, 0);
+        }
+
+        /// <summary>A wall type as thick as the headset said: "Room2Revit wall 15 cm", made once from the default type
+        /// by changing its thickest layer. Null if the default type can't be changed (curtain or stacked walls).</summary>
+        private static ElementId WallTypeFor(Document doc, WallType baseType, double thicknessM, BuildReport report)
+        {
+            if (baseType == null || baseType.Kind != WallKind.Basic) return null;
+            double mm = Math.Round(thicknessM * 1000);
+            string name = $"Room2Revit wall {mm / 10:0.#} cm";
+            var existing = new FilteredElementCollector(doc).OfClass(typeof(WallType)).Cast<WallType>().FirstOrDefault(t => t.Name == name);
+            if (existing != null) return existing.Id;
+            try
+            {
+                var t = (WallType)baseType.Duplicate(name);
+                var cs = t.GetCompoundStructure();
+                if (cs == null) return null;
+                var layers = cs.GetLayers();
+                int thickest = 0;
+                for (int i = 1; i < layers.Count; i++) if (layers[i].Width > layers[thickest].Width) thickest = i;
+                double others = 0;
+                for (int i = 0; i < layers.Count; i++) if (i != thickest) others += layers[i].Width;
+                double core = Ft(mm / 1000) - others;
+                if (core < Ft(0.01)) { report.Notes.Add($"{name}: the default wall's other layers are too thick; used the default type."); return null; }
+                cs.SetLayerWidth(thickest, core);
+                t.SetCompoundStructure(cs);
+                return t.Id;
+            }
+            catch (Exception e)
+            {
+                report.Notes.Add($"{name} could not be made ({e.Message}); used the default wall type.");
+                return null;
+            }
         }
 
         private static ElementId DefaultType(Document doc, ElementTypeGroup group, Type cls)

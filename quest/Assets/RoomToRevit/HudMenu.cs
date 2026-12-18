@@ -68,15 +68,39 @@ namespace RoomToRevit
         // Point cloud
         private HudButton _autoScanBtn, _rayGunBtn, _densityBtn;
         private HudSlider _sizeSlider, _activeSlider;
-        private TextMesh _cloudInfo;
         // Mesh
         private HudButton _sprayMeshBtn, _liveMeshBtn, _genMeshBtn;
-        private TextMesh _meshInfo;
-        // 3D modeling
+        // 3D modeling: three tabs, Manual | Auto | Edit
         private RoomBuilderTool _builder;
         private ObjectEditTool _objEdit;
         private ObjectDetector _ai;
-        private HudButton _wallsAutoBtn, _tapBtn, _aiBtn, _selectBtn, _shapeBtn, _objUndoBtn, _boxBtn;
+        private ToolWheel _wheel;
+        public enum ModelTab { Manual, Auto, Edit }
+        /// <summary>Which 3D modeling tab is open.</summary>
+        public static ModelTab Tab { get; private set; } = ModelTab.Manual;
+        /// <summary>3D modeling is on its Auto tab: A keeps / B deletes the guess under the laser, guesses show their labels.</summary>
+        public static bool AiTab => RoomModel.Mode == ScanMode.Model && Tab == ModelTab.Auto;
+        private HudButton _manualTabBtn, _autoTabBtn, _editTabBtn;
+        private GameObject _manualGroup, _autoGroup, _editGroup, _tapGroup;
+        // Manual
+        private HudButton _boxBtn, _tapBtn, _doorBtn, _windowBtn, _quickBtn, _cornersBtn, _nextBtn, _manualUndoBtn;
+        private HudButton _floorFlatBtn, _floorLevelsBtn, _ceilFlatBtn, _ceilLevelsBtn;
+        private static readonly float[] ThickChoices = { 0.10f, 0.15f, 0.20f, 0.25f, 0.30f };
+        private readonly HudButton[] _thickBtns = new HudButton[5];
+        private TextMesh _stepLine, _thickLabel;
+        // Auto
+        private HudButton _autoHaveBtn, _autoAddBtn, _aiKeepAllBtn;
+        private readonly TextMesh[] _aiRows = new TextMesh[4];
+        // Edit
+        private readonly HudButton[] _toolBtns = new HudButton[4];
+        private HudButton _editUndoBtn, _redoBtn, _editDeleteBtn, _keepBtn, _typeBtn, _copyBtn;
+        private TextMesh _selText;
+        private bool _flickLatch;
+        // The orange box: what to do now, in every mode, in the same spot above the bottom buttons
+        static readonly Color HintBg = new Color(0.30f, 0.19f, 0.06f, 0.95f);
+        static readonly Color HintText = new Color(1f, 0.62f, 0.15f, 1f);
+        const float HintY = -0.205f, HintH = 0.044f, BottomY = -0.25f, BottomH = 0.032f;
+        private TextMesh _hintTitle, _hintBody;
 
         // Draw box: tap a base and a top like Measure > Volume; it becomes an object you can type, move and send.
         private bool DrawingBox => _measure != null && _measure.BoxActive;
@@ -95,20 +119,10 @@ namespace RoomToRevit
         }
 
         private void StopDrawBox() => _measure?.StopBox();
-        private HudButton _keepBtn, _typeBtn, _copyBtn, _deleteBtn;
-        private GameObject _toolsGroup, _buildGroup, _aiGroup;
-        private HudButton _editTab, _aiTab, _aiScanBtn, _aiKeepAllBtn, _aiDotsBtn;
-        private readonly TextMesh[] _aiRows = new TextMesh[4];
-        private TextMesh _aiInfo;
-        /// <summary>3D modeling is on its AI scan sub-tab: A keeps / B deletes the guess under the laser.</summary>
-        public static bool AiTab { get; private set; }
-        private TextMesh _editInfo, _buildInfo;
-        private HudButton _nextBtn, _doorBtn, _windowBtn;
         // Measure
         private MeasureTool _measure;
         private HudButton _lengthBtn, _areaBtn, _volumeBtn, _measureStateBtn, _measureEditBtn, _unitsBtn, _measureDelBtn;
-        private readonly HudButton[] _listBtns = new HudButton[4];
-        private TextMesh _measureInfo;
+        private readonly HudButton[] _listBtns = new HudButton[3];
         private ScannerGun _gun;
         private RoomModel _model2 => _roomModel != null ? _roomModel : (_roomModel = FindFirstObjectByType<RoomModel>());
         private RoomModel _roomModel;
@@ -155,6 +169,7 @@ namespace RoomToRevit
             _builder = FindFirstObjectByType<RoomBuilderTool>();
             _objEdit = FindFirstObjectByType<ObjectEditTool>();
             _mesh = FindFirstObjectByType<MeshLayer>();
+            _wheel = gameObject.AddComponent<ToolWheel>();
             _scale = Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey, 1f), MinScale, MaxScale);
             _place = (Placement)Mathf.Clamp(PlayerPrefs.GetInt(PlaceKey, 0), 0, 2);
             _handScale = Mathf.Clamp(PlayerPrefs.GetFloat(HandScaleKey, 0.55f), 0.3f, 1.5f);
@@ -209,6 +224,12 @@ namespace RoomToRevit
             BuildMesh();
             BuildModel();
             BuildMeasure();
+
+            // The orange instruction box, the same in every mode
+            Quad(_content, "Instructions", new Vector2(PanelW - 0.05f, HintH), new Vector3(0, HintY, -0.0015f), HintBg, 0.008f);
+            _hintTitle = Text(_content, "", new Vector3(-PanelW / 2 + 0.035f, HintY + HintH / 2 - 0.006f, -0.002f), 0.0011f, HintText, TextAnchor.UpperLeft, FontStyle.Bold);
+            _hintBody = Text(_content, "", new Vector3(-PanelW / 2 + 0.035f, HintY - 0.004f, -0.002f), 0.0009f, HintText, TextAnchor.UpperLeft, FontStyle.Normal);
+
             BuildFiles();
             BuildConfirm();
 
@@ -236,7 +257,6 @@ namespace RoomToRevit
             _sizeSlider = Slider(g, (Col(1, 3) + Col(2, 3)) / 2, Row2, ColW(3) * 2 + 0.01f,
                 0.003f, 0.04f, _scan != null ? _scan.PointSize : 0.015f, v => { if (_scan != null) _scan.PointSize = v; },
                 v => $"Dot size: {v * 1000:0} mm");
-            _cloudInfo = Text(g, "", new Vector3(-PanelW / 2 + 0.025f, Row3 + 0.03f, -0.001f), 0.0010f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
         }
 
         private void BuildMesh()
@@ -251,111 +271,196 @@ namespace RoomToRevit
             Button(g, "Clear all mesh", Col(1, 2), r2, ColW(2), RowH,
                 () => Confirm("Clear all mesh?\nThe dots stay; only the mesh is removed.", "Clear mesh", () => _mesh?.ClearAll()),
                 withText: true, color: DangerColor);
-            _meshInfo = Text(g, "", new Vector3(-PanelW / 2 + 0.025f, r2 - 0.04f, -0.001f), 0.0010f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
         }
 
-        // 3D modeling rows, evenly spaced: BUILD, sub-tabs (Edit | AI scan), then TOOLS/SELECTED or AI SCAN/FOUND.
-        const float MBuild = 0.068f, MTabs = 0.024f, MRow2 = -0.036f, MRow3 = -0.106f, MH = 0.042f;
+        // 3D modeling rows (under the mode and eye rows): tabs, a title, two rows of tools, then per tab.
+        const float MTabs = 0.085f, MSec = 0.035f, MR1 = -0.005f, MR2 = -0.062f;
 
         private void BuildModel()
         {
             _modelGroup = Group("3D modeling buttons");
             var g = _modelGroup.transform;
-            Section(g, "BUILD", MBuild + 0.03f);
-            _wallsAutoBtn = Button(g, "Walls from point cloud", Col(0, 4), MBuild, ColW(4), MH, () => { _builder?.Cancel(); _builder?.RunAuto(); });
-            _tapBtn = Button(g, "Tap walls", Col(1, 4), MBuild, ColW(4), MH, () => { _objEdit?.Off(); _builder?.StartTap(); });
-            _aiBtn = Button(g, "AI furniture scan", Col(2, 4), MBuild, ColW(4), MH, () => SetAiTab(true));
-            Button(g, "Start over (empty room)", Col(3, 4), MBuild, ColW(4), MH,
+            _manualTabBtn = Button(g, "Manual", Col(0, 3), MTabs, ColW(3), 0.034f, () => SetTab(ModelTab.Manual), withText: true);
+            _autoTabBtn = Button(g, "Auto", Col(1, 3), MTabs, ColW(3), 0.034f, () => SetTab(ModelTab.Auto), withText: true);
+            _editTabBtn = Button(g, "Edit", Col(2, 3), MTabs, ColW(3), 0.034f, () => SetTab(ModelTab.Edit), withText: true);
+            BuildManual(g);
+            BuildAuto(g);
+            BuildEdit(g);
+        }
+
+        private void BuildManual(Transform g)
+        {
+            _manualGroup = new GameObject("Manual"); _manualGroup.transform.SetParent(g, false);
+            var m = _manualGroup.transform;
+            Section(m, "MANUAL: build it yourself", MSec);
+            _boxBtn = Button(m, "Draw box", Col(0, 2), MR1, ColW(2), 0.05f, () =>
+            {
+                if (DrawingBox) { StopDrawBox(); return; }
+                _builder?.Cancel(); StartDrawBox();
+            }, withText: true);
+            _tapBtn = Button(m, "Tap walls", Col(1, 2), MR1, ColW(2), 0.05f, () =>
+            {
+                StopDrawBox();
+                if (_builder == null) return;
+                if (_builder.Active && !_builder.OpeningsOnly) _builder.Cancel(); else _builder.StartTap();
+            }, withText: true);
+            _doorBtn = Button(m, "Door", Col(0, 4), MR2, ColW(4), 0.04f, () => { StopDrawBox(); _builder?.StartOpenings(true); }, withText: true);
+            _windowBtn = Button(m, "Window", Col(1, 4), MR2, ColW(4), 0.04f, () => { StopDrawBox(); _builder?.StartOpenings(false); }, withText: true);
+            _quickBtn = Button(m, "Quick (1 tap)", Col(2, 4), MR2, ColW(4), 0.04f, () => { if (_builder != null) _builder.CornersMode = false; }, withText: true);
+            _cornersBtn = Button(m, "Corners (3-4)", Col(3, 4), MR2, ColW(4), 0.04f, () => { if (_builder != null) _builder.CornersMode = true; }, withText: true);
+
+            // Tap walls only: the steps, floor / ceiling options and wall thickness.
+            _tapGroup = new GameObject("Tap walls"); _tapGroup.transform.SetParent(m, false);
+            var t = _tapGroup.transform;
+            float left = -PanelW / 2 + 0.025f;
+            _stepLine = Text(t, "", new Vector3(left, -0.113f, -0.001f), 0.0010f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            _stepLine.richText = true;
+            const float cy = -0.142f, ch = 0.022f, cw = 0.05f;
+            Text(t, "Floor:", new Vector3(left, cy, -0.001f), 0.0010f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
+            _floorFlatBtn = Button(t, "Flat", -0.145f, cy, cw, ch, () => { if (_builder != null) _builder.FloorLevels = false; });
+            _floorLevelsBtn = Button(t, "Levels", -0.09f, cy, cw, ch, () => { if (_builder != null) _builder.FloorLevels = true; });
+            Text(t, "Ceiling:", new Vector3(-0.005f, cy, -0.001f), 0.0010f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
+            _ceilFlatBtn = Button(t, "Flat", 0.075f, cy, cw, ch, () => { if (_builder != null) _builder.CeilingLevels = false; });
+            _ceilLevelsBtn = Button(t, "Levels", 0.13f, cy, cw, ch, () => { if (_builder != null) _builder.CeilingLevels = true; });
+            const float ty = -0.171f;
+            _thickLabel = Text(t, "Wall thickness:", new Vector3(left, ty, -0.001f), 0.0010f, SubTextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
+            for (int i = 0; i < ThickChoices.Length; i++)
+            {
+                float v = ThickChoices[i];
+                _thickBtns[i] = Button(t, $"{v * 100:0} cm", -0.095f + i * 0.055f, ty, cw, ch, () => { if (_builder != null) _builder.Thickness = v; });
+            }
+
+            _nextBtn = Button(m, "Next", Col(0, 4), BottomY, ColW(4), BottomH, () => _builder?.Next(), withText: true, color: OnColor);
+            _manualUndoBtn = Button(m, "Undo", Col(1, 4), BottomY, ColW(4), BottomH, () =>
+            {
+                if (_builder != null && _builder.Active) _builder.Undo();
+                else _model2?.Undo();
+            }, withText: true);
+            Button(m, "Start over", Col(3, 4), BottomY, ColW(4), BottomH,
                 () => Confirm("Start over?\nAll walls, doors, windows and furniture are removed. The dots stay.", "Start over", () =>
                 {
-                    _builder?.Cancel(); _ai?.Forget();
-                    FindFirstObjectByType<RoomModel>()?.Clear();
-                }), color: DangerColor);
+                    _builder?.Cancel(); _ai?.Forget(); StopDrawBox();
+                    var rm = _model2;
+                    if (rm != null) { rm.Remember(); rm.Clear(); }
+                }), withText: true, color: DangerColor);
+        }
 
-            // Sub-tabs on their own line under BUILD: Edit (Select / Edit shape) | AI scan
-            _editTab = Button(g, "Edit", Col(0, 2), MTabs, ColW(2), 0.028f, () => SetAiTab(false), withText: true);
-            _aiTab = Button(g, "AI scan", Col(1, 2), MTabs, ColW(2), 0.028f, () => SetAiTab(true), withText: true);
-
-            BuildAiScan(g);
-
-            _toolsGroup = new GameObject("Tools"); _toolsGroup.transform.SetParent(g, false);
-            var t = _toolsGroup.transform;
-            Section(t, "TOOLS", MRow2 + 0.03f);
-            _selectBtn = Button(t, "Select", Col(0, 4), MRow2, ColW(4), MH, () => { StopDrawBox(); _objEdit?.Off(); }, withText: true);
-            _shapeBtn = Button(t, "Edit shape", Col(1, 4), MRow2, ColW(4), MH, () => { StopDrawBox(); if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); } }, withText: true);
-            _boxBtn = Button(t, "Draw box", Col(2, 4), MRow2, ColW(4), MH, StartDrawBox, withText: true);
-            _objUndoBtn = Button(t, "Undo last change (Y)", Col(3, 4), MRow2, ColW(4), MH, () => _objEdit?.Undo());
-
-            Section(t, "SELECTED", MRow3 + 0.03f);
-            _keepBtn = Button(t, "Keep", Col(0, 4), MRow3, ColW(4), MH, () =>
+        private void BuildAuto(Transform g)
+        {
+            _autoGroup = new GameObject("Auto"); _autoGroup.transform.SetParent(g, false);
+            var a = _autoGroup.transform;
+            Section(a, "AUTO: the app finds walls and objects", MSec);
+            _autoHaveBtn = Button(a, "Auto scan (dots I have)", Col(0, 2), MR1, ColW(2), 0.05f, () =>
             {
-                if (_editor == null) return;
-                if (_editor.Selected != null) _editor.KeepSelected();
-                else FindFirstObjectByType<RoomModel>()?.KeepAll();
-            }, color: OnColor);
-            _typeBtn = Button(t, "Change type", Col(1, 4), MRow3, ColW(4), MH, () => _editor?.ChangeType());
-            _copyBtn = Button(t, "Copy", Col(2, 4), MRow3, ColW(4), MH, () =>
+                if (_ai == null || _builder == null) return;
+                if (_ai.Enabled && !_builder.Active) { _ai.StopScan(); return; }   // finish: place the guesses
+                _builder.Cancel();
+                _ai.SetAddDots(false);
+                _builder.RunAuto();                       // walls, doors, windows from the dots
+                _ai.StartScan(float.PositiveInfinity);    // furniture: look around, press again to finish
+            }, withText: true);
+            _autoAddBtn = Button(a, "Add dots + auto scan", Col(1, 2), MR1, ColW(2), 0.05f, () =>
             {
+                if (_builder == null) return;
+                if (_builder.Current != RoomBuilderTool.Step.FullScan) { _ai?.SetAddDots(true); _builder.FullAuto(); }
+                else { _builder.Next(); _ai?.SetAddDots(false); }  // stop scanning, then find walls and objects
+            }, withText: true);
+            _aiKeepAllBtn = Button(a, "Keep all", Col(0, 2), MR2 - 0.003f, ColW(2), 0.045f, () => { _model2?.Remember(); _model2?.KeepAll(); }, withText: true);
+            Button(a, "Delete all guesses", Col(1, 2), MR2 - 0.003f, ColW(2), 0.045f,
+                () => Confirm("Delete all guesses?\nGrey walls, doors, windows and furniture are removed. Kept ones stay.", "Delete all", () =>
+                {
+                    var rm = _model2;
+                    rm?.Remember();
+                    _ai?.DeleteAllGuesses();
+                    if (rm?.Data != null) foreach (var id in rm.AllIds()) if (rm.IsSuggested(id)) rm.Delete(id);
+                }), withText: true, color: DangerColor);
+            float y = -0.105f;
+            Section(a, "FOUND", y);
+            for (int i = 0; i < _aiRows.Length; i++)
+                _aiRows[i] = Text(a, "", new Vector3(-PanelW / 2 + 0.03f, y - 0.02f - i * 0.0165f, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            _autoGroup.SetActive(false);
+        }
+
+        private void BuildEdit(Transform g)
+        {
+            _editGroup = new GameObject("Edit"); _editGroup.transform.SetParent(g, false);
+            var e = _editGroup.transform;
+            Section(e, "EDIT: laser gun on the right controller", MSec);
+            for (int i = 0; i < 4; i++)
+            {
+                var tool = (ObjectEditTool.Tool)i;
+                float y = i < 2 ? MR1 : MR2 - 0.003f;
+                _toolBtns[i] = Button(e, ObjectEditTool.ToolNames[i], Col(i % 2, 2), y, ColW(2), i < 2 ? 0.05f : 0.045f, () => { if (_objEdit != null) _objEdit.Current = tool; }, withText: true);
+            }
+            const float ry = -0.118f, rh = 0.04f;
+            _editUndoBtn = Button(e, "Undo", Col(0, 3), ry, ColW(3), rh, () => _objEdit?.Undo(), withText: true);
+            _redoBtn = Button(e, "Redo", Col(1, 3), ry, ColW(3), rh, () => _objEdit?.Redo(), withText: true);
+            _editDeleteBtn = Button(e, "Delete", Col(2, 3), ry, ColW(3), rh, () =>
+            {
+                string id = _editor?.Selected;
+                if (id == null || _model2 == null) return;
+                _editor.Deselect(); _model2.Delete(id);
+            }, withText: true, color: DangerColor);
+            const float sy = -0.163f;
+            _selText = Text(e, "", new Vector3(-PanelW / 2 + 0.025f, sy, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
+            float bx = PanelW / 2 - 0.025f - 0.02f;
+            _copyBtn = Button(e, "Copy", bx, sy, 0.034f, 0.026f, () =>
+            {
+                _model2?.Remember();
                 var id = _model2?.Duplicate(_editor?.Selected);
                 if (id != null) _editor?.Select(id);
             });
-            _deleteBtn = Button(t, "Delete", Col(3, 4), MRow3, ColW(4), MH, () => _editor?.DeleteSelected());
-            _editInfo = Text(t, "", new Vector3(-PanelW / 2 + 0.025f, MRow3 - 0.03f, -0.001f), 0.0010f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
-
-            // Building the room (Tap walls steps): takes the place of TOOLS and SELECTED.
-            _buildGroup = new GameObject("Building"); _buildGroup.transform.SetParent(g, false);
-            var b = _buildGroup.transform;
-            Section(b, "BUILDING", MRow2 + 0.03f);
-            float bw = ColW(5);
-            Button(b, "Undo", Col(0, 5), MRow2, bw, MH, () => _builder?.Undo());
-            _nextBtn = Button(b, "Next step", Col(1, 5), MRow2, bw, MH, () => _builder?.Next(), color: OnColor);
-            _doorBtn = Button(b, "Door", Col(2, 5), MRow2, bw, MH, () => _builder?.SetOpeningKind(true));
-            _windowBtn = Button(b, "Window", Col(3, 5), MRow2, bw, MH, () => _builder?.SetOpeningKind(false));
-            Button(b, "Stop", Col(4, 5), MRow2, bw, MH, () => { if (_builder != null && _builder.Current == RoomBuilderTool.Step.Openings) _builder.Done(); else _builder?.Cancel(); });
-            _buildInfo = Text(b, "", new Vector3(-PanelW / 2 + 0.025f, MRow2 - 0.03f, -0.001f), 0.0010f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
-            _buildGroup.SetActive(false);
+            _typeBtn = Button(e, "Change type", bx - 0.042f, sy, 0.034f, 0.026f, () => { _model2?.Remember(); _editor?.ChangeType(); });
+            _keepBtn = Button(e, "Keep", bx - 0.084f, sy, 0.034f, 0.026f, () => { _model2?.Remember(); _editor?.KeepSelected(); }, color: OnColor);
+            _editGroup.SetActive(false);
         }
 
-        /// <summary>The AI scan sub-tab: takes the place of TOOLS and SELECTED.</summary>
-        private void BuildAiScan(Transform g)
+        /// <summary>Switch 3D modeling between its Manual, Auto and Edit tabs.</summary>
+        private void SetTab(ModelTab tab)
         {
-            _aiGroup = new GameObject("AI scan"); _aiGroup.transform.SetParent(g, false);
-            var a = _aiGroup.transform;
-            Section(a, "AI SCAN", MRow2 + 0.03f);
-            _aiScanBtn = Button(a, "Scanning", Col(0, 4), MRow2, ColW(4), MH, () =>
-            {
-                if (_ai == null) return;
-                if (_ai.Enabled) _ai.StopScan(); else _ai.StartScan(float.PositiveInfinity);
-            });
-            _aiDotsBtn = Button(a, "AI scan + add dots", Col(1, 4), MRow2, ColW(4), MH, () => _ai?.SetAddDots(!_ai.AddDots));
-            _aiKeepAllBtn = Button(a, "Keep all guesses", Col(2, 4), MRow2, ColW(4), MH, () => _ai?.KeepAll());
-            Button(a, "Delete all guesses", Col(3, 4), MRow2, ColW(4), MH,
-                () => Confirm("Delete all AI guesses?\nKept furniture stays.", "Delete all", () => _ai?.DeleteAllGuesses()),
-                color: DangerColor);
-            float y = MRow3 + 0.03f;
-            Section(a, "FOUND", y);
-            for (int i = 0; i < _aiRows.Length; i++)
-                _aiRows[i] = Text(a, "", new Vector3(-PanelW / 2 + 0.03f, y - 0.022f - i * 0.02f, -0.001f), 0.0010f, TextColor, TextAnchor.MiddleLeft, FontStyle.Normal);
-            _aiInfo = Text(a, "", new Vector3(-PanelW / 2 + 0.025f, y - 0.012f - _aiRows.Length * 0.02f, -0.001f), 0.0009f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
-            _aiGroup.SetActive(false);
-        }
-
-        /// <summary>Switch 3D modeling between its Edit and AI scan sub-tabs.</summary>
-        private void SetAiTab(bool on)
-        {
-            if (on && RoomModel.Mode != ScanMode.Model) SetMode(ScanMode.Model);
-            if (AiTab == on) return;
-            AiTab = on;
-            if (on)
-            {
-                StopDrawBox();
-                _objEdit?.Off();
-                _editor?.Deselect();
-                _ai?.StartScan(float.PositiveInfinity);
-            }
-            else _ai?.StopScan();
-            _ai?.SetLabelsVisible(on);
+            if (RoomModel.Mode != ScanMode.Model) SetMode(ScanMode.Model);
+            if (Tab == tab) return;
+            bool wasAuto = Tab == ModelTab.Auto;
+            Tab = tab;
+            StopDrawBox();
+            _wheel?.Close();
+            if (tab != ModelTab.Manual && _builder != null && _builder.Active && _builder.Current != RoomBuilderTool.Step.FullScan) _builder.Cancel();
+            if (tab == ModelTab.Edit) { if (_objEdit != null && !_objEdit.On) _objEdit.Toggle(); }
+            else _objEdit?.Off();
+            if (wasAuto && _ai != null && _ai.Enabled && (_builder == null || _builder.Current != RoomBuilderTool.Step.FullScan)) _ai.StopScan();
+            _editor?.Deselect();
+            _ai?.SetLabelsVisible(tab == ModelTab.Auto);
             _editor?.Repaint();
+        }
+
+        /// <summary>The orange box: a bold first line, then up to two lines of detail.</summary>
+        private void Hint(string title, string body = "")
+        {
+            if (_hintTitle == null) return;
+            string t = LastLines(Wrap(title ?? "", 66), 2);
+            int tl = t.Split('\n').Length;
+            _hintTitle.text = t;
+            _hintBody.text = string.IsNullOrEmpty(body) ? "" : FirstLines(Wrap(body, 88), tl > 1 ? 1 : 2);
+            var p = _hintBody.transform.localPosition;
+            p.y = HintY + HintH / 2 - 0.006f - tl * 0.0125f;
+            _hintBody.transform.localPosition = p;
+        }
+
+        /// <summary>A status with several lines: the first is the title, the rest the detail.</summary>
+        private void HintFrom(string status, string extra = "")
+        {
+            status = (status ?? "").Trim('\n');
+            int nl = status.IndexOf('\n');
+            string title = nl < 0 ? status : status.Substring(0, nl);
+            string body = nl < 0 ? "" : status.Substring(nl + 1).Replace('\n', ' ');
+            if (extra != "") body = body == "" ? extra : body + "  " + extra;
+            Hint(title, body);
+        }
+
+        private static string FirstLines(string s, int n)
+        {
+            var lines = s.Split('\n');
+            return lines.Length <= n ? s : string.Join("\n", lines, 0, n);
         }
 
         private void BuildMeasure()
@@ -380,12 +485,11 @@ namespace RoomToRevit
             for (int i = 0; i < _listBtns.Length; i++)
             {
                 int k = i;
-                _listBtns[i] = Button(g, "List " + i, 0, y - 0.03f - i * 0.026f, PanelW - 0.05f, 0.022f, () => _measure?.SelectIndex(ListIndex(k)));
+                _listBtns[i] = Button(g, "List " + i, 0, y - 0.025f - i * 0.024f, PanelW - 0.05f, 0.021f, () => _measure?.SelectIndex(ListIndex(k)));
             }
-            _measureInfo = Text(g, "", new Vector3(-PanelW / 2 + 0.025f, y - 0.03f - 4 * 0.026f + 0.004f, -0.001f), 0.0009f, SubTextColor, TextAnchor.UpperLeft, FontStyle.Normal);
         }
 
-        /// <summary>The list shows the newest 4 measurements.</summary>
+        /// <summary>The list shows the newest 3 measurements.</summary>
         private int ListIndex(int row) => Mathf.Max(0, (_measure?.Count ?? 0) - _listBtns.Length) + row;
 
         // Files: main page (4 buttons), a file chooser (Link to Revit / Open files) and a keyboard (name for Save / Export).
@@ -407,7 +511,7 @@ namespace RoomToRevit
             Text(g, "FILES", new Vector3(-PanelW / 2 + 0.03f, top - 0.025f, -0.003f), 0.0012f, TextColor, TextAnchor.MiddleLeft, FontStyle.Bold);
             Button(g, "Close", PanelW / 2 - 0.045f, top - 0.025f, 0.03f, 0.03f, () => ShowFiles(false), round: true);
             // What happened (saving, linking...) shows here, inside the Files menu.
-            _filesStatus = Text(g, "", new Vector3(-PanelW / 2 + 0.03f, bottom + 0.05f, -0.003f), 0.0009f, TextColor, TextAnchor.UpperLeft, FontStyle.Normal);
+            _filesStatus = Text(g, "", new Vector3(-PanelW / 2 + 0.03f, bottom + 0.05f, -0.003f), 0.0009f, HintText, TextAnchor.UpperLeft, FontStyle.Normal);
 
             // Main page
             _filesMain = new GameObject("Files main"); _filesMain.transform.SetParent(g, false);
@@ -694,6 +798,7 @@ namespace RoomToRevit
             var b = go.AddComponent<HudButton>();
             b.Init(go.GetComponent<Renderer>(), baseColor, onClick);
             if (hasIcon) b.InitIcon(icon, withText ? null : value, label, w, withText ? value : null);
+            if (hasIcon && withText) b.TextRoom = (0.5f - (-0.5f + (0.012f + glyphs.Length * Mathf.Min(h, 0.05f) * 0.32f) / w + glyphs.Length * Mathf.Min(h, 0.05f) * 0.32f / w)) * w * 0.92f;
             _buttons.Add(b);
             return b;
         }
@@ -813,7 +918,16 @@ namespace RoomToRevit
             _meshTab.SetOn(mesh);
             _measureTab.SetOn(meas);
             if (!meas) _measure?.Leave();
-            if (!model) { _editor?.Deselect(); SetAiTab(false); StopDrawBox(); }
+            if (!model)
+            {
+                _editor?.Deselect(); StopDrawBox(); _wheel?.Close();
+                if (_builder != null && _builder.Active && _builder.Current != RoomBuilderTool.Step.FullScan) _builder.Cancel();
+                _objEdit?.Off();
+                if (_ai != null && _ai.Enabled && (_builder == null || _builder.Current != RoomBuilderTool.Step.FullScan)) _ai.StopScan();
+            }
+            else if (Tab == ModelTab.Edit && _objEdit != null && !_objEdit.On) _objEdit.Toggle();
+            _ai?.SetLabelsVisible(AiTab);
+            _editor?.Repaint();
             if (!cloud) _scan?.Pause();
             if (model && _layers != null && !_layers.IsOn(LayerView.Layer.Model)) _layers.SetModel(true);
             if (cloud && _layers != null && !_layers.IsOn(LayerView.Layer.PointCloud)) _layers.SetPointCloud(true);
@@ -823,6 +937,7 @@ namespace RoomToRevit
         /// <summary>A / B on the right controller, by mode (X and Y are handled by their tools).</summary>
         private void ControllerButtons()
         {
+            if (RoomModel.Mode == ScanMode.Model) { ModelButtons(); return; }
             bool a = OVRInput.GetDown(OVRInput.RawButton.A), b = OVRInput.GetDown(OVRInput.RawButton.B);
             if (!a && !b) return;
             switch (RoomModel.Mode)
@@ -830,29 +945,64 @@ namespace RoomToRevit
                 case ScanMode.PointCloud:
                     _gun?.SetErase(b);
                     break;
-                case ScanMode.Model:
-                    if (_builder != null && _builder.Active) break;
-                    if (AiTab)
-                    {
-                        // A keeps / B deletes whatever is under the laser: AI guesses, furniture, walls, doors, windows.
-                        string id = _editor != null ? _editor.Hover ?? _editor.Selected : null;
-                        if (id == null || _model2 == null) break;
-                        bool furniture = _model2.Furniture(id) != null;
-                        if (!furniture && _model2.Wall(id) == null && _model2.Opening(id) == null) break;
-                        if (a) { if (furniture) _ai?.Keep(id); else _model2.Keep(id); }
-                        else { if (_editor.Selected == id) _editor.Deselect(); _model2.Delete(id); }
-                        XrPointer.Buzz(0.3f);
-                        break;
-                    }
-                    StopDrawBox();
-                    if (a) _objEdit?.Off();
-                    else if (_objEdit != null && !_objEdit.On) { _objEdit.Toggle(); _editor?.Deselect(); }
-                    XrPointer.Buzz(0.2f);
-                    break;
                 case ScanMode.Measure:
                     _measure?.SetState(a ? MeasureTool.State.Measure : MeasureTool.State.Edit);
                     XrPointer.Buzz(0.2f);
                     break;
+            }
+        }
+
+        /// <summary>3D modeling: B deletes what the laser points at (all tabs). Auto: A keeps it.
+        /// Edit: hold A for the tool wheel; stick left / right = undo / redo.</summary>
+        private void ModelButtons()
+        {
+            if (_model2 == null) return;
+            bool busy = DrawingBox || (_builder != null && _builder.Active && _builder.Current != RoomBuilderTool.Step.FullScan);
+            bool edit = Tab == ModelTab.Edit;
+
+            if (edit && _wheel != null && _objEdit != null)
+            {
+                var cam = Camera.main;
+                if (OVRInput.GetDown(OVRInput.RawButton.A) && cam != null && !_wheel.IsOpen)
+                {
+                    _wheel.Open(XrPointer.Origin, cam.transform, (int)_objEdit.Current);
+                    XrPointer.Buzz(0.2f);
+                }
+                if (_wheel.IsOpen)
+                {
+                    if (OVRInput.Get(OVRInput.RawButton.A)) _wheel.Track(XrPointer.Stick, XrPointer.Origin);
+                    else { _objEdit.Current = (ObjectEditTool.Tool)Mathf.Clamp(_wheel.Close(), 0, 3); XrPointer.Buzz(0.3f); }
+                    return;
+                }
+                // Stick flick: left = undo, right = redo (not while dragging, when the stick sets the distance).
+                float sx = XrPointer.Stick.x;
+                if (Mathf.Abs(sx) < 0.3f) _flickLatch = false;
+                else if (!_flickLatch && Mathf.Abs(sx) > 0.75f && !_objEdit.Dragging)
+                {
+                    _flickLatch = true;
+                    if (sx < 0) _objEdit.Undo(); else _objEdit.Redo();
+                    XrPointer.Buzz(0.2f);
+                }
+            }
+
+            bool a = OVRInput.GetDown(OVRInput.RawButton.A), b = OVRInput.GetDown(OVRInput.RawButton.B);
+            if ((!a && !b) || busy) return;
+            string id = edit ? (_objEdit != null ? _objEdit.HoverId : null) : (_editor != null ? _editor.Hover : null);
+            if (id == null) id = _editor != null ? _editor.Selected : null;
+            if (id == null) return;
+            bool furniture = _model2.Furniture(id) != null;
+            if (!furniture && _model2.Wall(id) == null && _model2.Opening(id) == null) return;
+            if (b)
+            {
+                if (_editor.Selected == id) _editor.Deselect();
+                _model2.Delete(id);
+                XrPointer.Buzz(0.3f);
+            }
+            else if (Tab == ModelTab.Auto)
+            {
+                _model2.Remember();
+                if (furniture) _ai?.Keep(id); else _model2.Keep(id);
+                XrPointer.Buzz(0.3f);
             }
         }
 
@@ -988,8 +1138,6 @@ namespace RoomToRevit
                 string s = _sender != null ? _sender.StatusText : "";
                 if (mode == ScanMode.PointCloud && _scan != null && _scan.Status != "") s += "\n" + _scan.Status;
                 if (_ai != null && _ai.Status != "") s += "\n" + _ai.Status;
-                if (mode == ScanMode.Model && _builder != null && !_builder.Active && _builder.Status != "") s += "\n" + _builder.Status;
-                if (mode == ScanMode.Measure && _measure != null && _measure.Status != "") s += "\n" + _measure.Status;
                 _status.text = Wrap(LastLines(s, 3), 72);
             }
 
@@ -1043,11 +1191,8 @@ namespace RoomToRevit
                 _autoScanBtn?.SetOn(_scan.IsScanning);
                 if (_densityBtn != null) { _densityBtn.SetLabel("Density " + _scan.DensityLabel); _densityBtn.SetValue(_scan.DensityLabel); }
             }
-            if (_cloudInfo != null)
-                _cloudInfo.text = (_scan != null ? $"{_scan.CellCount:N0} points, {_scan.PhotoCount} photos.\n" : "")
-                    + "Auto scan (or Y): captures everything you look at.  X: screenshot.\n"
-                    + "Ray gun: A = spray, B = delete. Trigger fires. Right stick: left/right = square size,\n"
-                    + "flick up/down = density.";
+            Hint(_scan != null ? (_scan.Status != "" ? _scan.Status.Split('\n')[0] : $"{_scan.CellCount:N0} points, {_scan.PhotoCount} photos.") : "Point cloud",
+                 "Auto scan (or Y): captures what you look at.  Ray gun: A spray, B delete, trigger fires; stick left / right = square size, flick up / down = density.  X: screenshot.");
         }
 
         private void RefreshMesh()
@@ -1056,82 +1201,131 @@ namespace RoomToRevit
             _sprayMeshBtn?.SetOn(!live);
             _liveMeshBtn?.SetOn(live);
             _genMeshBtn?.SetOn(_mesh != null && _mesh.Building > 0 && _mesh.Waiting > 0);
-            if (_meshInfo != null)
-            {
-                string st = _mesh != null ? _mesh.Status : "";
-                if (_mesh != null && (_mesh.Building > 0 || _mesh.Waiting > 0)) st = $"Meshing... {_mesh.Waiting + _mesh.Building} piece(s) to go.";
-                _meshInfo.text = (st != "" ? st + "\n" : "")
-                    + (live ? "Point cloud spray meshing: the gun adds dots and meshes them as they come.\n"
-                            : "Spray mesh: hold the trigger; mesh appears on the dots under the square,\nwith a photo taken as you spray. No new dots are added.\n")
-                    + "Mesh is only made by these buttons, never by itself.";
-            }
+            string st = _mesh != null ? _mesh.Status : "";
+            if (_mesh != null && (_mesh.Building > 0 || _mesh.Waiting > 0)) st = $"Meshing... {_mesh.Waiting + _mesh.Building} piece(s) to go.";
+            if (st == "") st = live ? "Point cloud spray meshing: the gun adds dots and meshes them as they come."
+                                    : "Spray mesh: hold the trigger; mesh appears on the dots under the square.";
+            Hint(st, (live ? "" : "A photo is taken as you spray; no new dots are added.  ") + "Mesh is only made by these buttons, never by itself.  X: screenshot.");
         }
 
         private void RefreshModel()
         {
-            bool building = _builder != null && _builder.Active;
-            bool tools = !building && !AiTab, ai = !building && AiTab;
-            if (_buildGroup.activeSelf != building) _buildGroup.SetActive(building);
-            if (_toolsGroup.activeSelf != tools) _toolsGroup.SetActive(tools);
-            if (_aiGroup.activeSelf != ai) _aiGroup.SetActive(ai);
-            if (building) _objEdit?.Off();
-            _tapBtn?.SetOn(building);
-            _wallsAutoBtn?.SetOn(_builder != null && _builder.Busy);
-            _aiBtn?.SetOn(_ai != null && _ai.Enabled);
-            _editTab?.SetOn(!AiTab);
-            _aiTab?.SetOn(AiTab);
-            if (ai) { RefreshAi(); return; }
-            if (building)
+            var tab = Tab;
+            _manualTabBtn?.SetOn(tab == ModelTab.Manual);
+            _autoTabBtn?.SetOn(tab == ModelTab.Auto);
+            _editTabBtn?.SetOn(tab == ModelTab.Edit);
+            if (_manualGroup.activeSelf != (tab == ModelTab.Manual)) _manualGroup.SetActive(tab == ModelTab.Manual);
+            if (_autoGroup.activeSelf != (tab == ModelTab.Auto)) _autoGroup.SetActive(tab == ModelTab.Auto);
+            if (_editGroup.activeSelf != (tab == ModelTab.Edit)) _editGroup.SetActive(tab == ModelTab.Edit);
+            switch (tab)
             {
-                bool openings = _builder.Current == RoomBuilderTool.Step.Openings;
-                _doorBtn?.SetOn(openings && _builder.DoorNext);
-                _windowBtn?.SetOn(openings && !_builder.DoorNext);
-                bool finish = openings;
-                _nextBtn?.SetLabel(finish ? "Finish" : _builder.Current == RoomBuilderTool.Step.Walls ? "Next: close the room" : "Next step (skip)");
-                _nextBtn?.SetIcon(finish ? Icon.Finish : Icon.Next);
-                if (_buildInfo != null) _buildInfo.text = Wrap(_builder.Status, 75);
-                return;
+                case ModelTab.Manual: RefreshManual(); break;
+                case ModelTab.Auto: RefreshAuto(); break;
+                case ModelTab.Edit: RefreshEdit(); break;
             }
-
-            bool shape = _objEdit != null && _objEdit.On, box = DrawingBox;
-            _selectBtn?.SetOn(!shape && !box);
-            _shapeBtn?.SetOn(shape && !box);
-            _boxBtn?.SetOn(box);
-            if (_objUndoBtn != null) _objUndoBtn.gameObject.SetActive(shape && _objEdit.CanUndo);
-            if (_editor == null) return;
-            bool sel = _editor.Selected != null;
-            bool guess = sel && _editor.SelectedIsSuggestion;
-            int waiting = _model2 != null ? _model2.SuggestionCount : 0;
-            _keepBtn.gameObject.SetActive(guess || (!sel && waiting > 0));
-            _keepBtn.SetLabel(guess ? "Keep (send it to Revit)" : $"Keep all guesses ({waiting})");
-            _keepBtn.SetIcon(guess ? Icon.Keep : Icon.KeepAll);
-            _keepBtn.SetValue(guess ? "" : waiting.ToString());
-            _typeBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
-            _copyBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
-            _deleteBtn.gameObject.SetActive(sel);
-            if (_editInfo != null)
-                _editInfo.text = box ? _measure.BoxHelp()
-                    : shape && !sel ? "Edit shape (B): point at a corner, edge or face, hold the trigger and drag. Y = undo."
-                    : sel ? _editor.Describe() + "\nHold grip: move (twist wrist to turn).  Stick: resize.  Trigger on empty space: done."
-                    : waiting > 0 ? $"{waiting} guess(es) in grey. Select one: Keep sends it to Revit, Delete drops it."
-                    : "Select (A): point at a wall, door, window or furniture and pull the trigger; grip moves it.";
-            if (_editInfo != null) _editInfo.text = Wrap(_editInfo.text, 80);
         }
 
-        private void RefreshAi()
+        private void RefreshManual()
         {
-            if (_ai == null) return;
-            _aiScanBtn?.SetOn(_ai.Enabled);
-            _aiDotsBtn?.SetOn(_ai.AddDots);
-            _aiDotsBtn?.SetLabel(_ai.AddDots ? "AI scan + add dots: ON (captures new dots)" : "AI scan + add dots: OFF (uses the dots you have)");
-            _aiScanBtn?.SetLabel(_ai.Enabled ? "Scanning (press to pause)" : "Start scanning");
-            int guesses = _ai.GuessCount;
-            _aiKeepAllBtn?.SetLabel($"Keep all guesses ({guesses})");
-            var lines = _ai.FoundLines(_aiRows.Length);
-            for (int i = 0; i < _aiRows.Length; i++) _aiRows[i].text = i < lines.Count ? lines[i] : (i == 0 ? "Nothing yet: look slowly around the room." : "");
-            if (_aiInfo != null)
-                _aiInfo.text = Wrap("Point the laser at a guess, wall, door, window or furniture: A = Keep (goes to Revit), B = Delete. "
-                                    + "Trigger selects it as usual; grip moves it, stick resizes it. Blue labels (doors, sockets...) are not sent to Revit.", 85);
+            var bt = _builder;
+            if (bt == null) return;
+            int step = bt.StepIndex;
+            bool tapping = step >= 0 && !bt.OpeningsOnly, openings = bt.Current == RoomBuilderTool.Step.Openings, box = DrawingBox;
+            _boxBtn?.SetOn(box);
+            _tapBtn?.SetOn(tapping);
+            _doorBtn?.SetOn(openings && bt.DoorNext);
+            _windowBtn?.SetOn(openings && !bt.DoorNext);
+            _quickBtn?.SetOn(!bt.CornersMode);
+            _cornersBtn?.SetOn(bt.CornersMode);
+            if (_tapGroup.activeSelf != tapping) _tapGroup.SetActive(tapping);
+            if (tapping)
+            {
+                string[] names = { "Floor", "Ceiling", "Walls", "Doors / windows" };
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < names.Length; i++)
+                {
+                    if (i > 0) sb.Append("   >   ");
+                    if (i < step) sb.Append("<color=#5BC46A>").Append(names[i]).Append(" (done)</color>");
+                    else if (i == step) sb.Append("<color=#FF9E26><b>").Append(names[i]).Append("</b></color>");
+                    else sb.Append(names[i]);
+                }
+                _stepLine.text = sb.ToString();
+                _floorFlatBtn.SetOn(!bt.FloorLevels); _floorLevelsBtn.SetOn(bt.FloorLevels);
+                _ceilFlatBtn.SetOn(!bt.CeilingLevels); _ceilLevelsBtn.SetOn(bt.CeilingLevels);
+                bool thick = bt.CornersMode && step == 2;
+                _thickLabel.gameObject.SetActive(thick);
+                for (int i = 0; i < _thickBtns.Length; i++)
+                {
+                    _thickBtns[i].gameObject.SetActive(thick);
+                    _thickBtns[i].SetOn(Mathf.Abs(bt.Thickness - ThickChoices[i]) < 0.0025f);
+                }
+                if (thick) _thickLabel.text = $"Wall thickness: {bt.Thickness * 100:0.#} cm";
+            }
+            _nextBtn.gameObject.SetActive(bt.Active && bt.Current != RoomBuilderTool.Step.FullScan);
+            _nextBtn.SetLabel(openings ? "Finish" : bt.Current == RoomBuilderTool.Step.Walls ? "Next: close the room" : "Next");
+            _nextBtn.SetIcon(openings ? Icon.Finish : Icon.Next);
+            _manualUndoBtn.gameObject.SetActive(bt.Active || (_model2 != null && _model2.CanUndo));
+
+            if (box) HintFrom(_measure.BoxHelp(), "B: delete what the laser points at.");
+            else if (bt.Active && bt.Current != RoomBuilderTool.Step.FullScan)
+                HintFrom(bt.Status, bt.SurfacePicked ? "Stick up / down also changes the thickness (5 mm steps)." : "");
+            else Hint("Draw box, or Tap walls to build the room step by step.",
+                      "Door / Window: tap two opposite corners on a wall.  B: delete what the laser points at.  Fix shapes in the Edit tab.");
+        }
+
+        private void RefreshAuto()
+        {
+            if (_ai == null || _builder == null) return;
+            bool full = _builder.Current == RoomBuilderTool.Step.FullScan;
+            bool have = !full && (_ai.Enabled || _builder.Busy);
+            _autoHaveBtn?.SetOn(have);
+            _autoHaveBtn?.SetLabel(have ? "Finish auto scan" : "Auto scan (dots I have)");
+            _autoAddBtn?.SetOn(full);
+            _autoAddBtn?.SetLabel(full ? "Stop and find walls + objects" : "Add dots + auto scan");
+            var rm = _model2;
+            int walls = 0, wallGuess = 0, opens = 0, openGuess = 0, guesses = rm != null ? rm.SuggestionCount : 0;
+            if (rm?.Data != null)
+            {
+                foreach (var w in rm.Data.walls ?? new WallData[0]) { walls++; if (w.suggested) wallGuess++; }
+                foreach (var o in rm.Data.openings ?? new OpeningData[0]) { opens++; if (o.suggested) openGuess++; }
+            }
+            _aiKeepAllBtn?.SetLabel($"Keep all ({guesses})");
+            _aiKeepAllBtn?.SetValue(guesses > 0 ? guesses.ToString() : "");
+            _aiRows[0].text = walls + opens == 0 ? "No walls yet." :
+                $"Walls: {walls}" + (wallGuess > 0 ? $" ({wallGuess} guesses)" : "") + $"     Doors / windows: {opens}" + (openGuess > 0 ? $" ({openGuess} guesses)" : "");
+            var lines = _ai.FoundLines(_aiRows.Length - 1);
+            for (int i = 1; i < _aiRows.Length; i++) _aiRows[i].text = i - 1 < lines.Count ? lines[i - 1] : (i == 1 ? "No furniture yet: look slowly around the room." : "");
+
+            string st = _builder.Busy || full ? _builder.Status : _ai.Status;
+            if (!string.IsNullOrEmpty(st)) HintFrom(st, "A: keep, B: delete what the laser points at.");
+            else Hint("Point the laser at anything: A keep, B delete.",
+                      "Grey = a guess. Link to Revit sends everything you have not deleted.");
+        }
+
+        private void RefreshEdit()
+        {
+            if (_objEdit == null) return;
+            if (!_objEdit.On) _objEdit.Toggle();
+            for (int i = 0; i < _toolBtns.Length; i++) _toolBtns[i].SetOn((int)_objEdit.Current == i);
+            _editUndoBtn?.SetOn(false);
+            _editUndoBtn?.gameObject.SetActive(_objEdit.CanUndo);
+            _redoBtn?.gameObject.SetActive(_objEdit.CanRedo);
+            bool sel = _editor != null && _editor.Selected != null;
+            _editDeleteBtn?.gameObject.SetActive(sel);
+            _keepBtn.gameObject.SetActive(sel && _editor.SelectedIsSuggestion);
+            _typeBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
+            _copyBtn.gameObject.SetActive(sel && _editor.SelectedHasType);
+            _selText.text = sel ? "Selected: " + _editor.Describe().Replace("  (guess: Keep sends it to Revit)", " (guess)") : "Nothing selected.";
+            string tool = ObjectEditTool.ToolNames[(int)_objEdit.Current];
+            string what = _objEdit.Current switch
+            {
+                ObjectEditTool.Tool.Move => "point at something, hold the trigger and move it",
+                ObjectEditTool.Tool.PushPull => "point at a face, hold the trigger and push or pull it",
+                ObjectEditTool.Tool.Edge => "point at an edge, hold the trigger and drag it",
+                _ => "point at a corner, hold the trigger and drag it",
+            };
+            Hint($"{tool}: {what}.",
+                 "Hold A: tool wheel (stick or move the controller, release to pick).  B: delete what the laser points at.  Stick left: undo, right: redo.");
         }
 
         private void RefreshMeasure()
@@ -1153,9 +1347,9 @@ namespace RoomToRevit
                 _listBtns[i].SetLabel(_measure.Line(k));
                 _listBtns[i].SetOn(k == _measure.SelectedIndex);
             }
-            if (_measureInfo != null)
-                _measureInfo.text = (_measure.Count == 0 ? "No measurements yet.  " : _measure.Count > 4 ? $"Newest 4 of {_measure.Count}.  " : "")
-                    + Wrap(_measure.Describe(), 90) + "\nA = Measure, B = Edit, X = screenshot.";
+            string d = _measure.Describe();
+            HintFrom(d != "" ? d : "Measure: pick Length, Area or Volume and tap points.",
+                (_measure.Count > _listBtns.Length ? $"Newest {_listBtns.Length} of {_measure.Count} shown.  " : "") + "A = Measure, B = Edit, X = screenshot.");
         }
 
         private static string LastLines(string s, int n)
@@ -1324,20 +1518,26 @@ namespace RoomToRevit
                 hitBtn.Click();
             }
 
-            if (modelMode && DrawingBox)
+            // 3D modeling, by tab. Manual: Draw box -> Tap walls / Door / Window -> select. Auto: point at things (A keep / B delete). Edit: the laser gun.
+            bool building = _builder != null && _builder.Active && _builder.Current != RoomBuilderTool.Step.FullScan;
+            if (modelMode && Tab == ModelTab.Edit && _objEdit != null)
+            {
+                if (_wheel == null || !_wheel.IsOpen)
+                {
+                    if (!_objEdit.On) _objEdit.Toggle();
+                    float? oe = _objEdit.HandlePointer(ray, overUi);
+                    if (oe.HasValue) dist = oe.Value;
+                }
+            }
+            else if (modelMode && Tab == ModelTab.Manual && DrawingBox)
             {
                 float? bx = _measure.HandleBoxPointer(ray, overUi);
                 if (bx.HasValue) dist = bx.Value;
             }
-            else if (modelMode && _objEdit != null && _objEdit.On && !(_builder != null && _builder.Active) && !(XrPointer.GripDown || _editor.IsGrabbing))
+            else if (modelMode && Tab == ModelTab.Manual && building)
             {
-                float? oe = _objEdit.HandlePointer(ray, overUi);
-                if (oe.HasValue) dist = oe.Value;
-            }
-            else if (modelMode && _builder != null && _builder.Active)
-            {
-                float? b = _builder.HandlePointer(ray, overUi);
-                if (b.HasValue) dist = b.Value;
+                float? bd = _builder.HandlePointer(ray, overUi);
+                if (bd.HasValue) dist = bd.Value;
             }
             else if (modelMode)
             {
@@ -1508,7 +1708,12 @@ namespace RoomToRevit
             if (_icon != null)
             {
                 Tooltip = s;
-                if (_text != null && _text.text != s) _text.text = s;
+                if (_text != null && _text.text != s)
+                {
+                    _text.text = s;
+                    // Wide buttons: fit a longer or shorter name in the same space.
+                    if (TextRoom > 0) _text.characterSize = Mathf.Min(0.0011f, TextRoom / Mathf.Max(1, s.Length * 5.6f));
+                }
                 return;
             }
             if (_label != null && _label.text != s) _label.text = s;
@@ -1519,6 +1724,8 @@ namespace RoomToRevit
         private float _w;
         /// <summary>Name shown when you point at the icon for a second (null: a text button).</summary>
         public string Tooltip { get; private set; }
+        /// <summary>Metres of space for the name beside the icon (wide buttons).</summary>
+        public float TextRoom { get; set; }
 
         private TextMesh _text; // the name beside the icon on wide buttons
 

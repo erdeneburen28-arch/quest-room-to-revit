@@ -16,6 +16,16 @@ namespace RoomToRevit
         public Pt2 normal;
         public double baseZ;
         public double height;
+        /// <summary>Wall thickness chosen on the headset (Tap walls > Corners), metres; 0 = the default wall type.</summary>
+        public double thickness;
+    }
+
+    /// <summary>A raised or lowered part of the floor or ceiling (Tap walls > Levels).</summary>
+    public class LevelAreaData
+    {
+        public string kind;     // "floor" or "ceiling"
+        public Pt2[] points;    // outline
+        public double z;        // height of that part above the scanned floor
     }
 
     public class OpeningData
@@ -69,6 +79,8 @@ namespace RoomToRevit
         public int keyframes;
         /// <summary>Measurements from the headset (lines, hatched areas, see-through volumes).</summary>
         public MeasureData[] measurements;
+        /// <summary>Raised / lowered floor parts and dropped / raised ceiling parts.</summary>
+        public LevelAreaData[] levelAreas;
 
         /// <summary>Walk-around scan points, if the message carried any. Not part of the JSON.</summary>
         [System.Text.Json.Serialization.JsonIgnore]

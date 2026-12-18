@@ -97,9 +97,12 @@ namespace RoomToRevit
                         if (h != null && model != null && (model.Furniture(h) != null || model.Wall(h) != null || model.Opening(h) != null)) { aOn = Blue; bOn = Red; }
                         break;
                     }
-                    bool shape = _objEdit != null && _objEdit.On;
-                    aText = "Select"; aIcon = Icon.Select; bText = "Edit shape"; bIcon = Icon.EditShape;
-                    if (shape) bOn = Blue; else aOn = Blue;
+                    // Manual: B deletes what you point at. Edit: hold A for the tool wheel, B deletes.
+                    if (HudMenu.Tab == HudMenu.ModelTab.Edit) { aText = "Tools"; aIcon = '\ue89f'; }
+                    bText = "Delete"; bIcon = Icon.Erase;
+                    if (_editor == null) _editor = FindFirstObjectByType<ModelEditor>();
+                    string hov = HudMenu.Tab == HudMenu.ModelTab.Edit ? (_objEdit != null ? _objEdit.HoverId : null) : (_editor != null ? _editor.Hover : null);
+                    if (hov != null) bOn = Red;
                     break;
                 case ScanMode.Measure:
                     bool meas = _measure == null || _measure.Mode == MeasureTool.State.Measure;
