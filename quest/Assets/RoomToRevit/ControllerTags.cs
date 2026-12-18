@@ -105,9 +105,9 @@ namespace RoomToRevit
                     bool meas = _measure == null || _measure.Mode == MeasureTool.State.Measure;
                     aText = "Measure"; aIcon = Icon.Ruler; bText = "Edit"; bIcon = Icon.Edit;
                     if (meas) aOn = Blue; else bOn = Blue;
-                    xText = "Screenshot"; xIcon = Icon.Camera;
                     break;
             }
+            xText = "Screenshot"; xIcon = Icon.Camera; // X takes a screenshot in every mode
 
             Place(_a, right ? aText : null, aIcon, aOn, rig, OVRInput.Controller.RTouch, aSpot, cam);
             Place(_b, right ? bText : null, bIcon, bOn, rig, OVRInput.Controller.RTouch, bSpot, cam);

@@ -77,7 +77,8 @@ namespace RoomToRevit
 
         private void Update()
         {
-            if (RoomModel.Mode == ScanMode.Measure && OVRInput.GetDown(OVRInput.RawButton.X)) TakeScreenshot();
+            // Screenshot button (left controller), in every mode.
+            if (OVRInput.GetDown(ShotButton)) TakeScreenshot();
         }
 
         // ---------- Menu actions ----------
@@ -692,10 +693,49 @@ namespace RoomToRevit
 
         // ---------- Screenshot ----------
 
+        private AudioSource _shutterSrc;
+        private AudioClip _shutter;
+
+        /// <summary>A camera shutter "click-clack", made in code (no sound file needed).</summary>
+        private void Shutter()
+        {
+            if (_shutter == null)
+            {
+                const int rate = 44100;
+                int len = (int)(rate * 0.16f);
+                var data = new float[len];
+                var rnd = new System.Random(7);
+                for (int i = 0; i < len; i++)
+                {
+                    float t = i / (float)rate, v = 0;
+                    // two short noisy clicks: the shutter opening, then closing 70 ms later
+                    foreach (float at in new[] { 0f, 0.07f })
+                    {
+                        float u = t - at;
+                        if (u < 0) continue;
+                        float env = Mathf.Exp(-u * 160f);
+                        v += env * ((float)rnd.NextDouble() * 2 - 1) * 0.6f + env * Mathf.Sin(2 * Mathf.PI * 1800 * u) * 0.35f;
+                    }
+                    data[i] = Mathf.Clamp(v, -1, 1);
+                }
+                _shutter = AudioClip.Create("shutter", len, 1, rate, false);
+                _shutter.SetData(data, 0);
+            }
+            if (_shutterSrc == null)
+            {
+                var head = Camera.main != null ? Camera.main.transform : transform;
+                _shutterSrc = head.gameObject.AddComponent<AudioSource>();
+                _shutterSrc.spatialBlend = 0; _shutterSrc.playOnAwake = false;
+            }
+            _shutterSrc.PlayOneShot(_shutter, 0.8f);
+        }
+
         /// <summary>
         /// A photo from the headset camera with the measurements drawn on top, saved as a JPG in
         /// the headset's exports folder (with the exported files). Returns the file, or null.
         /// </summary>
+        public const OVRInput.RawButton ShotButton = OVRInput.RawButton.X;
+
         public string TakeScreenshot()
         {
             var scan = FindFirstObjectByType<ScanCapture>();
@@ -733,7 +773,11 @@ namespace RoomToRevit
                 cam.targetTexture = rt;
                 // Leave the menu, laser and tags out of the picture.
                 // The photo shows the real room: leave out the mesh and dot layers too.
-                foreach (var name in new[] { "Room2Revit Menu", "Room2Revit Laser", "Controller tags", "Layer: Mesh", "Scan Preview", "Scanner square", "Scanner centre" })
+                // In Measure the photo shows the real room, so the mesh and dot layers are left out too;
+                // in the other modes the picture shows what you see (dots, mesh or model).
+                var leaveOut = new List<string> { "Room2Revit Menu", "Room2Revit Laser", "Controller tags", "Scanner square", "Scanner centre", "Draw box" };
+                if (RoomModel.Mode == ScanMode.Measure) leaveOut.AddRange(new[] { "Layer: Mesh", "Scan Preview" });
+                foreach (var name in leaveOut)
                 {
                     var g = GameObject.Find(name);
                     if (g != null && g.activeSelf) { g.SetActive(false); hidden.Add(g); }
@@ -760,8 +804,11 @@ namespace RoomToRevit
 
                 string dir = Path.Combine(Application.persistentDataPath, "exports");
                 Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, "measure_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".jpg");
+                string prefix = RoomModel.Mode == ScanMode.Measure ? "measure" : RoomModel.Mode == ScanMode.PointCloud ? "pointcloud"
+                    : RoomModel.Mode == ScanMode.Mesh ? "mesh" : "model";
+                string file = Path.Combine(dir, prefix + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".jpg");
                 File.WriteAllBytes(file, outTex.EncodeToJPG(92));
+                Shutter();
                 Status = "Screenshot saved: " + Path.GetFileName(file);
                 XrPointer.Buzz(0.5f);
                 return file;

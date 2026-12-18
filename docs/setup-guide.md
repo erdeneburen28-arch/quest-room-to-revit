@@ -82,7 +82,7 @@ If step 4 fails, copy the red error text and send it.
    - **Mode row**: Point cloud, Mesh, 3D modeling, Measure. The **eye** under each mode shows or
      hides that layer. Anything that deletes a lot asks **Are you sure?** first.
    - Small **tags above the controller buttons** show what A, B and X do in each mode.
-   - **Point cloud**: **Auto scan** (or **X**) captures everything you look at. **Ray gun**
+   - **Point cloud**: **Auto scan** (or **Y**) captures everything you look at. **Ray gun**
      turns the scanner gun on: a square on the room (green = can measure there, red = can't).
      **A = Spray**, **B = Delete** (the square turns red and erases the dots inside it). Hold
      the **trigger** to fire. Right stick left/right = square size, flick forward/back = density
@@ -118,6 +118,10 @@ If step 4 fails, copy the red error text and send it.
      the menu selects too). **Units**: m, cm, mm, ft-in. **X = screenshot**: a camera photo with
      the measurements drawn on, saved on the headset in the exports folder (copy it to the PC
      over USB with the other exported files).
+   - **X on the left controller = screenshot, in every mode** (with a shutter sound): a camera photo of the
+     room with what you see drawn on (dots, mesh, model or measurements), saved in the exports folder.
+   - **3D modeling > Draw box**: tap the corners of an object's base, tap the first corner again, then tap
+     its top (like Measure > Volume). It becomes a box object: Change type gives it a Revit type.
    - The first scan asks for camera access: allow it.
    - **Bare hands** work too: point with your hand, pinch thumb + index to press / fire, pinch
      thumb + middle finger to grab. Touch the menu with your fingertip.

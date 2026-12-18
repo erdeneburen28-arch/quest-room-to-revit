@@ -1042,7 +1042,7 @@ namespace RoomToRevit
             }
             if (_cloudInfo != null)
                 _cloudInfo.text = (_scan != null ? $"{_scan.CellCount:N0} points, {_scan.PhotoCount} photos.\n" : "")
-                    + "Auto scan (or X): captures everything you look at.\n"
+                    + "Auto scan (or Y): captures everything you look at.  X: screenshot.\n"
                     + "Ray gun: A = spray, B = delete. Trigger fires. Right stick: left/right = square size,\n"
                     + "flick up/down = density.";
         }

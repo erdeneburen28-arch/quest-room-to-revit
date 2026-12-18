@@ -193,8 +193,8 @@ namespace RoomToRevit
 
         private void Update()
         {
-            // X = auto scan on / off, only in Point cloud mode (in Measure mode X takes a screenshot).
-            if (OVRInput.GetDown(OVRInput.RawButton.X) && RoomModel.Mode == ScanMode.PointCloud)
+            // Y = auto scan on / off, only in Point cloud mode (X takes a screenshot in every mode).
+            if (OVRInput.GetDown(OVRInput.RawButton.Y) && RoomModel.Mode == ScanMode.PointCloud)
                 ToggleScanning();
 
             if (_gun == null) _gun = FindFirstObjectByType<ScannerGun>();
