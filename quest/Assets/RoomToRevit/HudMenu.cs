@@ -436,11 +436,13 @@ namespace RoomToRevit
             float ky = top - 0.135f - 3 * 0.04f;
             Button(k2, "<-", (Col(8, 10) + Col(9, 10)) / 2, ky, ColW(10) * 2 + 0.01f, 0.034f, () => { if (_typed.Length > 0) _typed = _typed.Substring(0, _typed.Length - 1); });
             ky -= 0.045f;
-            Button(k2, "Cancel", Col(0, 4), ky, ColW(4), 0.036f, () => ShowFilesPage(_filesMain));
-            Button(k2, "space", Col(1, 4), ky, ColW(4), 0.036f, () => Type(' '));
-            Button(k2, "Clear", Col(2, 4), ky, ColW(4), 0.036f, () => _typed = "");
-            Button(k2, "OK", Col(3, 4), ky, ColW(4), 0.036f, () =>
+            Button(k2, "Cancel", Col(0, 5), ky, ColW(5), 0.036f, () => { _voice?.Cancel(); ShowFilesPage(_filesMain); });
+            _voiceBtn = Button(k2, "Voice typing", Col(1, 5), ky, ColW(5), 0.036f, VoiceKey, withText: true);
+            Button(k2, "space", Col(2, 5), ky, ColW(5), 0.036f, () => Type(' '));
+            Button(k2, "Clear", Col(3, 5), ky, ColW(5), 0.036f, () => _typed = "");
+            Button(k2, "OK", Col(4, 5), ky, ColW(5), 0.036f, () =>
             {
+                _voice?.Cancel();
                 var done = _keysDone; _keysDone = null;
                 ShowFilesPage(_filesMain);
                 done?.Invoke(_typed);
@@ -462,10 +464,57 @@ namespace RoomToRevit
 
         private void Type(char c) { if (_typed.Length < 40) _typed += c; }
 
+        // Voice typing: press once to talk, again to stop; the words are typed into the name (offline, on the headset).
+        private VoiceTyper _voice;
+        private HudButton _voiceBtn;
+        private string _defaultName = "";
+
+        private void VoiceKey()
+        {
+            if (_voice == null) _voice = gameObject.AddComponent<VoiceTyper>();
+            _voice.Toggle(words =>
+            {
+                string name = SpokenName(words);
+                if (name.Length == 0) return;
+                // The suggested name is replaced; anything you typed yourself is kept and the words go after it.
+                _typed = _typed == _defaultName || _typed.Length == 0 ? name : _typed + "_" + name;
+                if (_typed.Length > 40) _typed = _typed.Substring(0, 40);
+            });
+        }
+
+        /// <summary>"Living room, one." -> "living_room_1": only keys the keyboard has.</summary>
+        private static string SpokenName(string words)
+        {
+            string[] numbers = { "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten" };
+            var parts = new List<string>();
+            foreach (var w in words.ToLowerInvariant().Split(new[] { ' ', ',', '.', '!', '?', ';', ':' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int n = Array.IndexOf(numbers, w);
+                var clean = new System.Text.StringBuilder();
+                foreach (char c in n >= 0 ? n.ToString() : w)
+                    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') clean.Append(c);
+                if (clean.Length > 0) parts.Add(clean.ToString());
+            }
+            return string.Join("_", parts);
+        }
+
+        private void UpdateVoiceKey()
+        {
+            if (_voiceBtn == null) return;
+            var st = _voice != null ? _voice.Now : VoiceTyper.State.Idle;
+            _voiceBtn.SetOn(st == VoiceTyper.State.Listening);
+            _voiceBtn.SetLabel(st == VoiceTyper.State.Listening ? $"Stop ({VoiceTyper.MaxSeconds - _voice.ListenedSeconds:0})"
+                : st == VoiceTyper.State.Working ? "Typing..." : "Voice typing");
+            string extra = _voice != null && _voice.Status.Length > 0 ? "   " + _voice.Status : "";
+            _keysTitle.text = _keysTitleBase + extra;
+        }
+
+        private string _keysTitleBase = "";
+
         private void ShowKeyboard(string title, Action<string> done)
         {
-            _keysTitle.text = title;
-            _typed = RoomScanSender.DefaultName();
+            _keysTitle.text = _keysTitleBase = title;
+            _typed = _defaultName = RoomScanSender.DefaultName();
             _keysDone = done;
             ShowFilesPage(_filesKeys);
         }
@@ -928,7 +977,11 @@ namespace RoomToRevit
             if (_filesGroup.activeSelf)
             {
                 if (_filesStatus != null) _filesStatus.text = Wrap(LastLines(_sender != null ? _sender.StatusText : "", 3), 90);
-                if (_keysField != null && _filesKeys.activeSelf) _keysField.text = _typed + (Time.time % 1f < 0.5f ? "|" : "");
+                if (_keysField != null && _filesKeys.activeSelf)
+                {
+                    _keysField.text = _typed + (Time.time % 1f < 0.5f ? "|" : "");
+                    UpdateVoiceKey();
+                }
             }
             if (_layers != null)
             {

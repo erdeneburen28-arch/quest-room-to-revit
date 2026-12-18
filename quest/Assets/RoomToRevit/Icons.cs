@@ -91,6 +91,7 @@ namespace RoomToRevit
             ["Link to Revit"] = '\ue157',   // link
             ["Export as Revit"] = '\ue2c4', // file_download
             ["Open files"] = '\ue2c7',      // folder
+            ["Voice typing"] = '\ue029',    // mic
             ["Quit app"] = '\ue8ac',        // power_settings_new
             ["Save on headset"] = '\ue161', // save
             ["Export files"] = '\ue2c4',    // file_download
