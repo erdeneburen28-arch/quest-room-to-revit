@@ -3,9 +3,9 @@
 // Three kinds (TYPE row on the menu):
 //   Length - trigger on the first point, trigger on the second: the distance shows on the line.
 //   Area   - trigger on each corner, then on the first corner again to close (snaps within 5 cm):
-//            m² in the middle, filled light cyan (15%).
+//            m² in the middle, filled yellowish, see-through and hatched.
 //   Volume - like Area for the base, then point at the top (e.g. the ceiling) and pull the
-//            trigger: m³ shows. The shape is drawn as an outline with yellow hatched faces (20%).
+//            trigger: m³ shows. The shape is drawn as an outline with bluish see-through hatched faces.
 // Measurements behind the mesh or the 3D model still show through it, highlighted.
 // Two states (A / B on the right controller, or the menu):
 //   Measuring - make new measurements. Grip = cancel the one you are making.
@@ -30,8 +30,9 @@ namespace RoomToRevit
 
         static readonly Color LineColor = new Color(1f, 0.85f, 0.2f, 1f);
         static readonly Color SelectedColor = new Color(0.25f, 0.6f, 1f, 1f);
-        static readonly Color AreaFill = new Color(0.2f, 0.85f, 1f, 0.15f);    // area: light cyan, 15%
-        static readonly Color VolumeFill = new Color(1f, 0.85f, 0.2f, 0.20f);  // volume: yellow hatch, 20%
+        // Both: a see-through plain colour with diagonal hatch lines on it. Area yellowish, volume bluish.
+        static readonly Color AreaFill = new Color(1f, 0.85f, 0.2f, 0.20f);
+        static readonly Color VolumeFill = new Color(0.25f, 0.55f, 1f, 0.20f);
         const float SnapDistance = 0.03f;
         const float CloseDistance = 0.05f;
 
@@ -433,12 +434,12 @@ namespace RoomToRevit
                 go.transform.SetParent(it.Root.transform, false);
                 it.Fill = go.AddComponent<MeshFilter>();
                 var mr = go.AddComponent<MeshRenderer>();
-                mr.sharedMaterial = FillMat(it.K == Kind.Volume);
+                mr.sharedMaterial = FillMat(true);
                 it.Fill.sharedMesh = new Mesh();
             }
             it.Fill.gameObject.SetActive(true);
             Color col = it.K == Kind.Volume ? VolumeFill : AreaFill;
-            if (selected) col = new Color(SelectedColor.r, SelectedColor.g, SelectedColor.b, col.a + 0.05f);
+            if (selected) col = new Color(1f, 1f, 1f, col.a + 0.1f) * 0.5f + col * 0.5f; // lighter when selected
 
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var tris = new List<int>();
             Vector3 n = Normal(pts);
